@@ -162,6 +162,7 @@ def baseline_histories(out, extra_history=None):
             frames.append(pd.DataFrame(json.loads(p.read_text())["training_log"]))
         if frames:
             runs.append((label, frames, "val_r2", "Validation R²", color))
+    committed_count = len(runs)
     if extra_history:
         # Explicit manifest prevents accidental mixing of different architectures.
         # Paths are relative to the manifest; each entry is one configuration.
@@ -182,13 +183,26 @@ def baseline_histories(out, extra_history=None):
                 # Checkpoint rules for the committed EEGNet and MLP are in their
                 # training code; GRU uses joint gain. Don't infer selected epochs
                 # from extra histories when the stopping rule is not specified.
-                checkpoint = metric if not extra_history or i < len(runs) else None
+                checkpoint = metric if i < committed_count else None
                 curve(ax, frames, "epoch", y, color, checkpoint)
                 ax.set_title(label)
                 ax.set_xlabel("Epoch")
                 ax.set_ylabel(ylabel)
-        save(single, out, "baseline_curves_" + str(i + 1))
+        slug = "".join(c.lower() if c.isalnum() else "_" for c in label).strip("_")
+        save(single, out, "baseline_curves_" + slug)
     save(fig, out, "baseline_training_validation_combined")
+    for metric_type in ("train", "validation"):
+        fig, axes = plt.subplots(int(np.ceil(len(runs)/3)), 3, figsize=(10, 2.6*int(np.ceil(len(runs)/3))), squeeze=False, layout="constrained")
+        for i, ax in enumerate(axes.flat):
+            if i >= len(runs):
+                ax.axis("off")
+                continue
+            label, frames, metric, val_label, color = runs[i]
+            y = "train_loss" if metric_type == "train" else metric
+            ylabel = ("Training MSE (cm/s)²" if label.startswith("EEGNet") else "Training multitask loss") if metric_type == "train" else val_label
+            curve(ax, frames, "epoch", y, color, metric if i < committed_count else None)
+            ax.set(title=label, xlabel="Epoch", ylabel=ylabel)
+        save(fig, out, "baseline_" + metric_type + "_curves")
 
 
 def lora_figures(out, root=None, ref="origin/eegnet-lora"):
@@ -281,7 +295,6 @@ def cost_figures(out, times, lora_scores=None):
     layer = 4*128**2 + 4*128 + 2*128*512 + 512+128 + 4*128
     original = encoder + 4*layer + 40*128 + 21*128 + 3*128 + 4*128 + 2*128 + 129*2
     calibrated = encoder + 4*layer + 40*128 + 2*128 + 129*32 + 2*32 + 32*2 + 40*2 + 2
-    ridge = 35*8*10*2  # 9 lags plus current bin; excludes any intercept
     counts = [
         ("Original Transformer", original, original, "task5_model.py; 128 width, 4 layers"),
         ("Transformer + ridge", calibrated, calibrated, "task5_calibrated.py"),
