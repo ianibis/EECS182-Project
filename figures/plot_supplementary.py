@@ -295,6 +295,8 @@ def cost_figures(out, times, lora_scores=None):
     layer = 4*128**2 + 4*128 + 2*128*512 + 512+128 + 4*128
     original = encoder + 4*layer + 40*128 + 21*128 + 3*128 + 4*128 + 2*128 + 129*2
     calibrated = encoder + 4*layer + 40*128 + 2*128 + 129*32 + 2*32 + 32*2 + 40*2 + 2
+    archived_gru = (315+1)*48 + 3*64*(48+64+2) + 4*(64+1)
+    archived_mlp = (315+1)*48+(960+1)*64+4*65
     counts = [
         ("Original Transformer", original, original, "task5_model.py; 128 width, 4 layers"),
         ("Transformer + ridge", calibrated, calibrated, "task5_calibrated.py"),
@@ -303,10 +305,11 @@ def cost_figures(out, times, lora_scores=None):
         ("EEGNet LoRA rank 8 (unmerged)", 5922+4464, 4464, "analytic: rank*(in*kernel+out) over three ungrouped convs"),
         ("GRU sweep 256 units", 413698, 413698, "task4_results/gru_sweep.csv; not matched multitask GRU"),
         ("MLP notebook", 90194, 90194, "2800->32->16->2; not matched multitask MLP"),
-        ("Multitask MLP", (315+1)*48+(960+1)*64+4*65,
-         (315+1)*48+(960+1)*64+4*65, "task4/MLP/task4_mlp_train.py CONFIG"),
+        ("Multitask MLP", archived_mlp, archived_mlp, "task4/MLP/task4_mlp_train.py CONFIG"),
+        ("Archived multitask GRU, 64 units", archived_gru, archived_gru,
+         "task3_gru_core.py; 315 inputs, projection 48, hidden 64, four outputs"),
     ]
-    pd.DataFrame(counts, columns=["model", "total_parameters", "trainable_parameters",
+    pd.DataFrame(counts, columns=["model", "total_parameters", "trainable_parameters_during_optimization",
                                 "source_or_assumption"]).to_csv(out / "parameter_counts.csv", index=False)
 
     # Use only identical model versions in the accuracy/cost plot; no substitution
