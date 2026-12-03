@@ -23,17 +23,17 @@ FIELDS = [f"{m}_{axis}" for m in METRICS for axis in ("vx","vy","mean")]
 KEY = ["session","off_reference","am_freq_hz","query_data","query_trial_ids","k","repeat",
        "context_source","context_session","context_data","context_trial_ids"]
 BOOT_SEED, BOOT_REPS = 18203, 10000
-POTENTIAL = ("gru_archived", "mlp_off", "transformer_final", "labels_only", "ridge_task5_refit",
-             "eegnet", "eegnet_lora_ensemble")
+POTENTIAL = ("ridge_task5_refit", "gru_archived", "mlp_off", "eegnet",
+             "eegnet_lora_ensemble", "transformer_final", "labels_only")
 # Color is supported by distinct marker shapes and patterns for grayscale.
 STYLE = {
-    "gru_archived": ("GRU ensemble", "#0072B2", "^", "-"),
-    "mlp_off": ("MLP ensemble (OFF)", "#D55E00", "s", (0,(4,1.7))),
-    "transformer_final": ("Transformer ensemble", "#009E73", "o", "-"),
+    "gru_archived": ("GRU", "#0072B2", "^", "-"),
+    "mlp_off": ("MLP", "#D55E00", "s", (0,(4,1.7))),
+    "transformer_final": ("Transformer", "#009E73", "o", "-"),
     "labels_only": ("Labels-only", "#464646", None, (0,(3,2.1))),
-    "ridge_task5_refit": ("Ridge (within ON)", "#7A5195", "D", (0,(4.8,1.4,1,1.4))),
-    "eegnet": ("EEGNet OFF", "#785EF0", "v", "None"),
-    "eegnet_lora_ensemble": ("EEGNet-LoRA ensemble", "#CC79A7", "P", "--"),
+    "ridge_task5_refit": ("Ridge", "#7A5195", "D", (0,(4.8,1.4,1,1.4))),
+    "eegnet": ("EEGNet", "#785EF0", "v", "None"),
+    "eegnet_lora_ensemble": ("EEGNet-LoRA", "#CC79A7", "P", "--"),
 }
 
 
@@ -86,12 +86,13 @@ def summarize(data):
 def marker_line(model, label=False):
     name,color,marker,style=STYLE[model]
     return Line2D([0],[0],lw=1.05,linestyle=style,color=color,marker=marker,markersize=3.45,
-                  markeredgewidth=.55,label=name if label else None)
+                  markerfacecolor="none" if model == "eegnet" else color,
+                  markeredgewidth=.85 if model == "eegnet" else .55,label=name if label else None)
 
 
 
 def set_metric_axis(ax, points, metric):
-    """Use only the displayed values and intervals; retain every finite extremum."""
+    """Determine a metric scale from all supplied values and intervals."""
     values = points[["value", "ci_low", "ci_high"]].to_numpy(dtype=float).ravel()
     values = values[np.isfinite(values)]
     if not len(values):
@@ -130,7 +131,7 @@ def set_metric_axis(ax, points, metric):
         ax.yaxis.set_major_locator(FixedLocator(sorted(ticks)))
         ax.yaxis.set_major_formatter(FuncFormatter(lambda x, _: f"{x:g}".replace("-", "−")))
         ax.yaxis.set_minor_locator(NullLocator())
-        ax.set_ylabel(METRICS[metric] + " (symlog)")
+        ax.set_ylabel(METRICS[metric])
     else:
         span = max(hi-lo, .02 if metric != "rmse_cm_s" else 1.)
         bottom, top = lo-.08*span, hi+.08*span
@@ -142,6 +143,7 @@ def set_metric_axis(ax, points, metric):
             bottom = max(0., bottom)
         ax.set_ylim(bottom, top)
         ax.yaxis.set_major_locator(MaxNLocator(nbins=4, prune=None))
+        ax.yaxis.set_major_formatter(FuncFormatter(lambda x, _: f"{x:g}".replace("-", "−")))
         ax.set_ylabel(METRICS[metric])
     if metric in ("r2", "pearson_r") and ax.get_ylim()[0] <= 0 <= ax.get_ylim()[1]:
         ax.axhline(0, color="#a7b2b2", lw=.65, ls=":", zorder=1)
@@ -154,15 +156,17 @@ def plot(summary, frequency, stem, out):
         [m+"_mean" for m in METRICS])].copy()
     if data.duplicated(["model", "query_data", "metric", "k"]).any():
         raise ValueError("Ambiguous calibration comparison; resolve aggregation/context first")
-    fig, axes = plt.subplots(2, 3, figsize=(7.8, 5.25), facecolor="white")
-    fig.subplots_adjust(left=.105, right=.975, bottom=.105, top=.76, hspace=.72, wspace=.65)
+    scale_data = summary[summary.model.isin(POTENTIAL) & summary.metric.isin(
+        [m+"_mean" for m in METRICS])]
+    fig, axes = plt.subplots(2, 3, figsize=(7.8, 4.65), facecolor="white", sharey="col", sharex=True)
+    fig.subplots_adjust(left=.105, right=.975, bottom=.135, top=.80, hspace=.42, wspace=.52)
     fig.legend(handles=[marker_line(m, label=True) for m in models],
-               loc="upper center", bbox_to_anchor=(.5,.985), ncol=3,
+               loc="upper center", bbox_to_anchor=(.5,.985), ncol=4,
                frameon=False, fontsize=9, handlelength=2.0,
                labelspacing=.5, columnspacing=1.25)
     for i, (variant, row_label) in enumerate(zip(INPUTS, ROW_LABELS)):
         row = axes[i]
-        fig.text(.54, row[0].get_position().y1+.055, row_label,
+        fig.text(.54, row[0].get_position().y1+.026, row_label,
                  ha="center", fontsize=10)
         for j, (metric, label) in enumerate(METRICS.items()):
             ax = row[j]
@@ -176,8 +180,13 @@ def plot(summary, frequency, stem, out):
                           series.loc[ci,"ci_high"], color=color, alpha=.65, lw=.85, zorder=2)
                 # Keep missing correlations as NaN: no connecting line across them.
                 ax.plot(series.index, series.value, color=color, marker=marker,
-                        linestyle=style, lw=1.3, markersize=4.1, markeredgewidth=.6, zorder=3)
-            set_metric_axis(ax, points, metric)
+                        linestyle=style, lw=1.3,
+                        markersize=5.8 if model=="eegnet" else 4.1,
+                        markerfacecolor="none" if model=="eegnet" else color,
+                        markeredgewidth=.95 if model=="eegnet" else .6,
+                        zorder=4 if model=="eegnet" else 3)
+            set_metric_axis(ax, scale_data[scale_data.metric.eq(metric+"_mean")], metric)
+            ax.tick_params(labelleft=True, labelbottom=(i==1))
             ax.spines[["top","right"]].set_visible(False)
             for side in ("left","bottom"):
                 ax.spines[side].set_color("#556368")
@@ -187,14 +196,18 @@ def plot(summary, frequency, stem, out):
             ax.set_xticks(KS)
             ax.set_xlim(-.8, 20.8)
             ax.tick_params(length=3, width=.65, pad=3)
-            ax.text(-.07, 1.07, chr(ord("A")+3*i+j), transform=ax.transAxes,
+            ax.text(-.07, 1.025, chr(ord("A")+3*i+j), transform=ax.transAxes,
                     fontsize=11, weight="bold", ha="left")
-    fig.supxlabel(r"Number of labeled calibration trials, $k$", y=.025, fontsize=10)
+    fig.supxlabel(r"Number of labeled calibration trials, $k$", y=.035, fontsize=10)
     for ext in ("pdf", "svg", "png"):
         metadata = ({"CreationDate":None, "ModDate":None} if ext=="pdf" else
                     {"Date":None} if ext=="svg" else None)
         fig.savefig(out/f"{stem}.{ext}", dpi=600, facecolor="white",
                     bbox_inches="tight", pad_inches=.08, metadata=metadata)
+    # The same metric has identical bounds and ticks in every panel and frequency.
+    for j in range(3):
+        assert np.allclose(axes[0,j].get_ylim(), axes[1,j].get_ylim())
+        assert np.array_equal(axes[0,j].get_yticks(), axes[1,j].get_yticks())
     plt.close(fig)
     # Keep evaluation provenance in the source table, not in plot labels.
     data.to_csv(out/f"{stem}_source.csv", index=False)
