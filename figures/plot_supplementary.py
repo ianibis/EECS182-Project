@@ -335,6 +335,52 @@ def cost_figures(out, times, lora_scores=None):
     save(fig, out, "accuracy_vs_parameters")
 
 
+
+def saved_r2_comparison(out, lora_scores=None):
+    """Descriptive R² from committed tables, not a common-mask comparison."""
+    baseline = pd.read_csv(ROOT / "task4_results/MLP/matched_adaptation/test/aggregate.csv")
+    original = pd.read_csv(ROOT / "task5_results/summary_test.csv")
+    final = pd.read_csv(ROOT / "task5_results/improve_test_r2.csv")
+    rows = []
+    for arm, variant in (("recorded", "recorded_on"), ("amp10", "parrm_amp10")):
+        for model, label in (("gru_off_seed1", "GRU archived seed 1"),
+                             ("mlp_off", "MLP archived OFF")):
+            d = baseline[(baseline.model.eq(model)) & baseline.query_data.eq(variant) &
+                         (baseline.context_source.eq("on") | baseline.k.eq(0))]
+            for r in d.itertuples():
+                rows.append((arm, label, r.k, r.r2, "matched_adaptation/test/aggregate.csv"))
+        d = original[original.input.eq(arm)]
+        for method, label in (("in_context", "Original Transformer (seed mean)"),
+                              ("labels_only", "Transformer labels-only")):
+            for r in d[d.method.eq(method)].itertuples():
+                rows.append((arm, label, r.k, r.r2, "summary_test.csv"))
+        for r in final[final.input.eq(arm)].itertuples():
+            rows.append((arm, "Transformer + ridge + jitter (ensemble)", r.k,
+                         r.final_average, "improve_test_r2.csv"))
+        if lora_scores is not None:
+            label = "Recorded stimulation" if arm == "recorded" else "10× artifact"
+            for r in lora_scores[(lora_scores.arm.eq(label)) &
+                                 lora_scores.method.eq("eegnet_lora_ensemble")].itertuples():
+                rows.append((arm, "EEGNet LoRA (ensemble)", r.k, r.r2,
+                             "task4_4 summary CSV"))
+    data = pd.DataFrame(rows, columns=["input", "model", "k", "r2", "source"])
+    if data.duplicated(["input", "model", "k"]).any():
+        raise ValueError("Ambiguous saved R² rows")
+    data.to_csv(out / "saved_r2_comparison_source.csv", index=False)
+    fig, axes = plt.subplots(1, 2, figsize=(11, 4), layout="constrained", sharey=True)
+    for ax, arm in zip(axes, ("recorded", "amp10")):
+        for model, d in data[data.input.eq(arm)].groupby("model", sort=False):
+            d = d.sort_values("k")
+            ax.plot(d.k, d.r2, marker="o", label=model)
+        ax.set_yscale("symlog", linthresh=.15)
+        ax.axhline(0, color="gray", ls=":", lw=.8)
+        ax.set(title=arm, xlabel="Calibration trials, k", ylabel="Saved query R²")
+        ax.set_xticks(KS)
+        ax.legend(frameon=False, fontsize=7)
+    fig.suptitle("Archived/native results: different masks, draws and aggregation")
+    save(fig, out, "saved_r2_comparison")
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--output-dir", type=Path, default=ROOT/"figures"/"supplementary")
@@ -349,6 +395,7 @@ def main():
     baseline_histories(out, args.extra_history)
     lora = None if args.skip_lora else lora_figures(out, args.lora_root, args.lora_ref)
     cost_figures(out, times, lora)
+    saved_r2_comparison(out, lora)
 
 
 if __name__ == "__main__":
