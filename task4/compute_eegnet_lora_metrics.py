@@ -224,6 +224,80 @@ def run_arm(U, arm, out, tolerance, check_k20=False):
     return table
 
 
+def recover_archived_metrics(U, arm, tolerance):
+    """Recover archived R2/RMSE at every k and Pearson r from saved models only."""
+    paths = metric_arm_paths(U, arm)
+    rank, epochs = L.load_choice(U.TASK4_RESULTS, False)
+    draws = U.load_json(U.DRAWS_PATH)
+    settings = L.base_settings(U)
+    bases = {seed: L.load_base_model(U, seed, settings) for seed in L.SEEDS}
+    archived = pd.read_csv(Path(U.TASK4_RESULTS) / L.ARMS[arm]["csv"])
+    if archived.duplicated(KEY).any():
+        raise ValueError("Duplicate archived keys")
+    rows = []
+    for session, group in archived.groupby("session"):
+        query = U.load_lfp_split(session, "query", paths)
+        control = U.same_day_control_lfp_dataset(session)
+        off_reference = U.same_day_control_session(session)
+        # Cache predictions for the only calibration sizes with saved weights.
+        recovered = {}
+        for k in (0, 20):
+            draws_at_k = group.loc[group.k.eq(k), "draw"].unique()
+            if len(draws_at_k) != 1:
+                raise ValueError(f"Expected one saved draw: {session} k={k}")
+            draw = int(draws_at_k[0])
+            models = list(bases.values()) if k == 0 else [
+                load_adapter(U, base, arm, session, seed, rank, epochs, draw)
+                for seed, base in bases.items()]
+            for split, dataset in (("query", query), ("off", control)):
+                predictions = [U.predict_trial_bins(model, dataset) for model in models]
+                for seed, prediction in zip((*L.SEEDS, U.ENSEMBLE_SEED),
+                                            (*predictions, np.mean(predictions, axis=0))):
+                    recovered[k, draw, split, seed] = metrics(
+                        U, dataset["targets"], prediction, dataset["valid_bins"])
+        for split, dataset in (("query", query), ("off", control)):
+            valid = dataset["valid_bins"]
+            y = np.asarray(dataset["targets"][valid], dtype=np.float64)
+            if len(y) < 2 or not np.isfinite(y).all():
+                raise ValueError(f"Invalid targets: {session} {split}")
+            var = np.var(y, axis=0, ddof=0)
+            if np.any(var <= 0):
+                raise ValueError(f"Constant velocity target: {session} {split}")
+            prefix = "r2" if split == "query" else "r2_off"
+            for ref in group.itertuples(index=False):
+                if split == "query" and len(y) != ref.n_bins:
+                    raise RuntimeError(f"Archived valid-bin count mismatch: {session}")
+                r2 = np.array([getattr(ref, prefix + "_vx"), getattr(ref, prefix + "_vy")])
+                if not np.isfinite(r2).all() or np.any(r2 > 1):
+                    raise ValueError(f"Invalid archived R2: {session}")
+                rmse = np.sqrt((1-r2)*var)
+                check = recovered.get((ref.k, ref.draw, split, ref.seed))
+                delta = np.nan
+                r = np.full(2, np.nan)
+                if check is not None:
+                    delta = max(abs(check["r2_vx"]-r2[0]), abs(check["r2_vy"]-r2[1]))
+                    if not np.isfinite(delta) or delta > tolerance:
+                        raise RuntimeError(f"Saved model R2 mismatch: {arm} {session} "
+                                           f"k={ref.k} seed={ref.seed} {split}: {delta:.8g}")
+                    r = np.array([check["pearson_r_vx"], check["pearson_r_vy"]])
+                values = {}
+                for name, a in zip(METRICS, (r2, r, rmse)):
+                    values.update({f"{name}_vx": a[0], f"{name}_vy": a[1],
+                                   f"{name}_mean": np.mean(a)})
+                rows.append(dict(method=ref.method, session=session, k=ref.k, draw=ref.draw,
+                                 seed=ref.seed, arm=arm, split=split, am_freq=ref.am_freq,
+                                 off_reference=off_reference, n_bins=len(y),
+                                 archived_r2_max_abs_diff=delta, mask="native",
+                                 r2_source="archived", rmse_source="archived_r2_and_target_variance",
+                                 pearson_r_source="saved_weights" if check is not None else "unavailable",
+                                 **values))
+        print(f"{arm}: {session} archived RMSE and saved-model Pearson r", flush=True)
+    table = pd.DataFrame(rows)
+    if len(table) != 2 * len(archived) or table.duplicated([*KEY, "split"]).any():
+        raise ValueError("Incomplete or duplicate metric rows")
+    return table
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--arm", choices=("both", "recorded", "amp10"), default="both")
@@ -234,14 +308,24 @@ def main():
     parser.add_argument("--r2-tolerance", type=float, default=1e-3)
     parser.add_argument("--check-k20", action="store_true",
                         help="Check saved adapters for the first session only; write no results")
+    parser.add_argument("--archived-only", action="store_true",
+                        help="All archived R2/RMSE; Pearson r at k=0,20 only; no adaptation")
     args = parser.parse_args()
+    if args.archived_only and args.check_k20:
+        parser.error("Choose --archived-only or --check-k20")
     U = L.load_utils()
     configure_data_paths(U, args.data_root, args.amp10_dir)
     out = args.output_dir or Path(U.TASK4_RESULTS)
+    if args.archived_only:
+        out = out / "archived_only"
     out.mkdir(parents=True, exist_ok=True)
     arms = tuple(L.ARMS) if args.arm == "both" else (args.arm,)
     for arm in arms:
-        table = run_arm(U, arm, out, args.r2_tolerance, args.check_k20)
+        if args.archived_only:
+            table = recover_archived_metrics(U, arm, args.r2_tolerance)
+            table.to_csv(out / f"task4_4_metrics_{arm}.csv", index=False)
+        else:
+            table = run_arm(U, arm, out, args.r2_tolerance, args.check_k20)
         if args.check_k20:
             continue
         summarize(table).to_csv(out / f"task4_4_metrics_{arm}_summary.csv", index=False)
