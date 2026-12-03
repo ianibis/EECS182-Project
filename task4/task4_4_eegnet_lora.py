@@ -34,6 +34,7 @@ Subcommands (run from anywhere; paths resolve from this file)
   check     preflight: files, PEFT targets, zero-init, causality, k = 0 reproduction
   select    choose rank and epochs on training sessions
   test      adapt on the test draws with the chosen rank and epochs
+            (--arm amp10: the same on the 10x semi-synthetic recording, see ARMS)
   finalize  merge shard files and write the final CSVs (select/test also do this)
 
 Outputs (new files only)
@@ -41,6 +42,9 @@ Outputs (new files only)
   task4_4_lora_choice.json, task4_4_eegnet_lora.csv, task4_4_summary.csv
   task4/training_logs/eegnet_lora_selection.json, eegnet_lora_test.jsonl
   task4/checkpoints/lora/  (k = 20 adapters)
+  --arm amp10: task4_results/task4_4_eegnet_lora_amp10.csv, task4_4_amp10_summary.csv,
+  task4/training_logs/eegnet_lora_amp10_test.jsonl, task4_4_eegnet_lora_amp10_* adapters.
+  Its k = 0 rows are the unadapted 4.2 EEGNet on the amp10 query (feature_variant amp10).
 
 Every run appends to `*.part{i}of{N}.csv` after each finished unit and skips finished units
 on restart, so a Colab disconnect only loses the unit in flight. `--shard i/N` splits the
@@ -124,6 +128,33 @@ SELECTION_CURVES_JSON = "eegnet_lora_selection.json"
 TEST_CURVES_PART = "eegnet_lora_test.part{index}of{count}.jsonl"
 TEST_CURVES_JSONL = "eegnet_lora_test.jsonl"
 
+# Test arms. 'recorded' is the real stimulation-ON recording. 'amp10' is the semi-synthetic
+# recording + 9 x PARRM artifact (data/semi_synthetic/parrm_amp10, utils.amp10_test_datasets):
+# calibration and query trials both come from it, while the same-day OFF control stays the
+# real recording. Both arms use the same draws and the rank/epochs chosen on training
+# sessions; each arm writes its own files.
+ARMS = {
+    "recorded": dict(variant=FEATURE_LABEL, part=TEST_PART, csv=TEST_CSV,
+                     summary=TEST_SUMMARY_CSV, curves_part=TEST_CURVES_PART,
+                     curves=TEST_CURVES_JSONL, checkpoint_prefix="task4_4_eegnet_lora"),
+    "amp10": dict(variant="amp10",  # utils.AMP10_VARIANT, asserted at runtime
+                  part="task4_4_eegnet_lora_amp10.part{index}of{count}.csv",
+                  csv="task4_4_eegnet_lora_amp10.csv", summary="task4_4_amp10_summary.csv",
+                  curves_part="eegnet_lora_amp10_test.part{index}of{count}.jsonl",
+                  curves="eegnet_lora_amp10_test.jsonl",
+                  checkpoint_prefix="task4_4_eegnet_lora_amp10"),
+}
+
+
+def arm_paths(U, arm):
+    """Loader paths for an arm's stimulation-ON LFP (None = utils.LOADER_PATHS)."""
+    if arm == "recorded":
+        return None
+    assert ARMS["amp10"]["variant"] == U.AMP10_VARIANT
+    if not os.path.isdir(U.SEMISYNTHETIC_EXPORT_DIR):
+        raise FileNotFoundError(f"no amp10 recordings at {U.SEMISYNTHETIC_EXPORT_DIR}")
+    return U.semisynthetic_paths()
+
 # ---------------------------------------------------------------------------
 # 2. Bundle for Colab (standard library only, so it runs in the local .venv)
 # ---------------------------------------------------------------------------
@@ -150,6 +181,7 @@ BUNDLE_FILES = (
 LFP_DEST = "data/export_outputs/h5_export_outputs/{session}.h5"
 TRIALS_DEST = "data/export_outputs/trials/{session}_trials.csv"
 KINEMATICS_DEST = "data/kinematics_v3/bins50ms/{session}_bins50ms.csv"
+AMP10_DEST = "data/semi_synthetic/parrm_amp10/h5_export_outputs/{session}.h5"
 
 
 def bundle_sessions():
@@ -184,8 +216,21 @@ def bundle_manifest(lfp_dir, trials_dir, kinematics_dir):
     return entries
 
 
+def amp10_entries(amp10_dir):
+    """The amp10 recordings of the test ON sessions, at the path utils.py reads them from."""
+    _, test_on, _ = bundle_sessions()
+    return [(os.path.join(amp10_dir, f"{session}.h5"), AMP10_DEST.format(session=session))
+            for session in sorted(test_on)]
+
+
 def run_bundle(args):
-    entries = bundle_manifest(args.lfp_dir, args.trials_dir, args.kinematics_dir)
+    if args.amp10_only:
+        entries = [(os.path.join(PROJECT_ROOT, "task4/task4_4_eegnet_lora.py"),
+                    "task4/task4_4_eegnet_lora.py")] + amp10_entries(args.amp10_dir)
+    else:
+        entries = bundle_manifest(args.lfp_dir, args.trials_dir, args.kinematics_dir)
+        if args.with_amp10:
+            entries += amp10_entries(args.amp10_dir)
     missing = [source for source, _ in entries if not os.path.isfile(source)]
     if missing:
         print(f"{len(missing)} required files are missing:")
@@ -359,23 +404,25 @@ def adapt(U, base_model, rank, seed, calibration, epochs, score_epochs=(), on_sc
 # ---------------------------------------------------------------------------
 
 
-def load_lfp_trials(U, session, trials):
+def load_lfp_trials(U, session, trials, paths=None):
     """utils.load_lfp_dataset, step for step, but keyed by trial number.
 
     Loading the 20-trial pool once lets every draw slice its k trials without re-reading
     the session file. Returns {trial: (lfp (35, 2000), velocity (40, 2), valid (40,))} in
-    the order utils.load_lfp_dataset would stack them.
+    the order utils.load_lfp_dataset would stack them. `paths` defaults to
+    utils.LOADER_PATHS; utils.semisynthetic_paths() reads the amp10 recording.
     """
     import numpy as np
 
     loader = U.lab_loader
-    session_table = loader.load_session(session, U.LOADER_PATHS, with_lfp=True,
+    paths = paths or U.LOADER_PATHS
+    session_table = loader.load_session(session, paths, with_lfp=True,
                                         manifest=U.MANIFEST_TABLE, source="export")
     loader.normalize(session_table)
     session_table.trials = session_table.trials[session_table.trials.include == 1]
-    kinematics = loader.load_kinematics(session, U.LOADER_PATHS)
+    kinematics = loader.load_kinematics(session, paths)
     if kinematics is None:
-        raise FileNotFoundError(f"no kinematics for {session} in {U.LOADER_PATHS.kin_dir}")
+        raise FileNotFoundError(f"no kinematics for {session} in {paths.kin_dir}")
     examples = loader.trial_examples(session_table, kinematics, align="t_go", pre=0.5,
                                      post=1.5, trials=trials, kin_cols=U.TARGET_VELOCITY_COLS)
     by_trial = {
@@ -401,11 +448,11 @@ def stack_trials(by_trial, trials):
                 valid_bins=np.stack([row[2] for row in rows]))
 
 
-def assert_matches_utils(U, session, trials, by_trial):
+def assert_matches_utils(U, session, trials, by_trial, paths=None):
     """The keyed loader must give exactly what utils.load_lfp_dataset gives."""
     import numpy as np
 
-    reference = U.load_lfp_dataset(session, trials)
+    reference = U.load_lfp_dataset(session, trials, paths)
     ours = stack_trials(by_trial, list(by_trial))  # insertion order == utils' order
     same = (np.array_equal(reference["features"], ours["features"])
             and np.array_equal(reference["targets"], ours["targets"], equal_nan=True)
@@ -790,6 +837,8 @@ def run_test(args):
     from peft import get_peft_model_state_dict
 
     U = load_utils()
+    arm = ARMS[args.arm]
+    paths = arm_paths(U, args.arm)
     results_dir, log_dir, checkpoint_dir = output_dirs(U, args)
     shard_index, shard_count = args.shard
     seeds = SEEDS[:1] if args.smoke else SEEDS
@@ -802,16 +851,20 @@ def run_test(args):
     if args.smoke:
         sessions = sessions[:1]
     mine = sessions[shard_index::shard_count]
-    part_csv = os.path.join(results_dir, TEST_PART.format(index=shard_index, count=shard_count))
-    curves = os.path.join(log_dir, TEST_CURVES_PART.format(index=shard_index, count=shard_count))
-    finished = read_parts(results_dir, TEST_PART, "n_bins")
+    if paths is not None:
+        absent = [s for s in mine if not os.path.isfile(os.path.join(paths.export_dir, f"{s}.h5"))]
+        if absent:
+            raise FileNotFoundError(f"{args.arm} recordings missing in {paths.export_dir}: {absent}")
+    part_csv = os.path.join(results_dir, arm["part"].format(index=shard_index, count=shard_count))
+    curves = os.path.join(log_dir, arm["curves_part"].format(index=shard_index, count=shard_count))
+    finished = read_parts(results_dir, arm["part"], "n_bins")
     done = set()
     if finished is not None:
         finished = finished[finished.method == ENSEMBLE_METHOD]  # written last for a unit
         done = set(zip(finished.session, finished.k.astype(int), finished.draw.astype(int)))
     todo = test_units(U, draws, mine, args.smoke) - done
-    print(f"test: rank {rank}, {epochs} epochs | shard {shard_index}/{shard_count} has "
-          f"{len(mine)} sessions | {len(todo)} draws to run | device {device}")
+    print(f"test [{args.arm}]: rank {rank}, {epochs} epochs | shard {shard_index}/{shard_count} "
+          f"has {len(mine)} sessions | {len(todo)} draws to run | device {device}")
 
     settings = base_settings(U)
     base_models = {seed: load_base_model(U, seed, settings) for seed in seeds}
@@ -822,11 +875,13 @@ def run_test(args):
         if not units:
             continue
         entry = draws["sessions"][session]
-        query = U.load_lfp_split(session, "query")
+        # As utils.amp10_test_datasets: only the ON recording changes with the arm; the
+        # same-day OFF control is always the real recording.
+        query = U.load_lfp_split(session, "query", paths)
         control = U.same_day_control_lfp_dataset(session)
         assert sorted(entry["query"]) == sorted(U.trials_in_split_part(session, "query"))
-        by_trial = load_lfp_trials(U, session, entry["pool"])
-        assert_matches_utils(U, session, entry["pool"], by_trial)
+        by_trial = load_lfp_trials(U, session, entry["pool"], paths)
+        assert_matches_utils(U, session, entry["pool"], by_trial, paths)
         records = {(k, d): record for k, d, record in U.iter_draws(draws, session)}
 
         for _, k, draw_index in units:
@@ -850,12 +905,12 @@ def run_test(args):
                                         lora_alpha=ALPHA_PER_RANK * rank,
                                         base_checkpoint=f"task4_2_eegnet_seed{seed}",
                                         base_settings=settings, state_dict=state),
-                                   os.path.join(checkpoint_dir,
-                                                f"task4_4_eegnet_lora_{session}_k{k}_seed{seed}.pt"))
-            rows = [U.score_trial_model(model, session, METHOD, FEATURE_LABEL, seed, query,
+                                   os.path.join(checkpoint_dir, f"{arm['checkpoint_prefix']}_"
+                                                                f"{session}_k{k}_seed{seed}.pt"))
+            rows = [U.score_trial_model(model, session, METHOD, arm["variant"], seed, query,
                                         control) | dict(k=k, draw=draw_index)
                     for seed, model in zip(seeds, models)]
-            rows.append(U.score_ensemble(models, session, ENSEMBLE_METHOD, FEATURE_LABEL, query,
+            rows.append(U.score_ensemble(models, session, ENSEMBLE_METHOD, arm["variant"], query,
                                          control, seed=U.ENSEMBLE_SEED) | dict(k=k, draw=draw_index))
             append_rows(part_csv, rows, SCORE_COLUMNS)
             finished_count += 1
@@ -871,12 +926,13 @@ def finalize_test(U, args):
     import numpy as np
     import pandas as pd
 
+    arm = ARMS[args.arm]
     results_dir, log_dir, _ = output_dirs(U, args)
     draws = U.load_json(U.DRAWS_PATH)
     sessions = sorted(draws["sessions"])[:1] if args.smoke else sorted(draws["sessions"])
-    scores = read_parts(results_dir, TEST_PART, "n_bins")
+    scores = read_parts(results_dir, arm["part"], "n_bins")
     if scores is None:
-        print("test: no rows yet")
+        print(f"test [{args.arm}]: no rows yet")
         return None
     keys = ["method", "session", "k", "draw", "seed"]
     scores = scores.drop_duplicates(keys, keep="last")
@@ -884,11 +940,11 @@ def finalize_test(U, args):
     done = set(zip(ensemble.session, ensemble.k.astype(int), ensemble.draw.astype(int)))
     missing = test_units(U, draws, sessions, args.smoke) - done
     if missing:
-        print(f"test: {len(missing)} draws still missing (other shards running?); "
-              "rerun `finalize --stage test` once every shard is done")
+        print(f"test [{args.arm}]: {len(missing)} draws still missing (other shards running?); "
+              f"rerun `finalize --stage test --arm {args.arm}` once every shard is done")
         return None
     scores = scores.sort_values(["method", "session", "k", "draw", "seed"])
-    scores[SCORE_COLUMNS].to_csv(os.path.join(results_dir, TEST_CSV), index=False)
+    scores[SCORE_COLUMNS].to_csv(os.path.join(results_dir, arm["csv"]), index=False)
 
     # Same layout as task4_3_summary.csv: per k, the mean over sessions of each session's
     # mean over draws (each draw's score is first averaged over seeds), with a two-level
@@ -901,22 +957,30 @@ def finalize_test(U, args):
         per_session_off = [frame.r2_off_ave.to_numpy() for frame in per_session]
         low, high = U.two_level_bootstrap_confidence_interval(per_session_r2)
         summary_rows.append(dict(
-            method=method, feature_variant=FEATURE_LABEL, k=int(k), sessions=len(per_session),
+            method=method, feature_variant=arm["variant"], k=int(k), sessions=len(per_session),
             draws_per_session=len(per_session_r2[0]),
             r2=float(np.mean([values.mean() for values in per_session_r2])),
             ci_low=low, ci_high=high,
             r2_off=float(np.mean([values.mean() for values in per_session_off]))))
     summary = pd.DataFrame(summary_rows)
-    summary.to_csv(os.path.join(results_dir, TEST_SUMMARY_CSV), index=False)
+    summary.to_csv(os.path.join(results_dir, arm["summary"]), index=False)
 
-    records = read_jsonl_parts(log_dir, TEST_CURVES_PART)
-    with open(os.path.join(log_dir, TEST_CURVES_JSONL), "w") as handle:
+    records = read_jsonl_parts(log_dir, arm["curves_part"])
+    with open(os.path.join(log_dir, arm["curves"]), "w") as handle:
         for record in records:
             handle.write(json.dumps(record) + "\n")
 
     print(summary.round(4).to_string(index=False))
+    recorded_path = os.path.join(results_dir, ARMS["recorded"]["summary"])
+    if args.arm != "recorded" and os.path.exists(recorded_path):
+        recorded = pd.read_csv(recorded_path)
+        merged = summary.merge(recorded, on=["method", "k"], suffixes=(f"_{args.arm}", "_recorded"))
+        columns = ["method", "k", f"r2_{args.arm}", "r2_recorded",
+                   f"r2_off_{args.arm}", "r2_off_recorded"]
+        print(f"\n{args.arm} vs recorded (same draws, same rank/epochs):")
+        print(merged[columns].round(4).to_string(index=False))
     ridge_path = os.path.join(U.TASK4_RESULTS, "task4_3_summary.csv")
-    if os.path.exists(ridge_path):
+    if args.arm == "recorded" and os.path.exists(ridge_path):
         ridge = pd.read_csv(ridge_path)
         ridge = ridge[ridge.feature_variant == "raw"][["k", "r2", "r2_off"]]
         lora = summary[summary.method == METHOD][["k", "r2", "r2_off"]]
@@ -952,6 +1016,14 @@ def main():
                                                              "export_trials"))
     bundle.add_argument("--kinematics-dir", default=os.path.join(
         PROJECT_ROOT, "data", "kinematics_bins50ms", "bins50ms"))
+    bundle.add_argument("--amp10-dir", default=os.path.join(
+        PROJECT_ROOT, "data", "semi_synthetic", "parrm_amp10", "h5_export_outputs"))
+    amp10_mode = bundle.add_mutually_exclusive_group()
+    amp10_mode.add_argument("--with-amp10", action="store_true",
+                            help="also include the 14 test sessions' amp10 recordings")
+    amp10_mode.add_argument("--amp10-only", action="store_true",
+                            help="add-on zip: only this script and the amp10 recordings, to "
+                                 "unzip over an existing bundle")
 
     check = commands.add_parser("check", help="preflight checks")
     check.add_argument("--quick", action="store_true", help="k = 0 check on 2 sessions only")
@@ -962,6 +1034,9 @@ def main():
                              "(e.g. a Google Drive folder); also where `test` reads the choice")
         command.add_argument("--smoke", action="store_true",
                              help="1 session, 1 seed, 1 draw per k, 2 epochs; outputs in lora_smoke/")
+        if name in ("test", "finalize"):
+            command.add_argument("--arm", choices=tuple(ARMS), default="recorded",
+                                 help="test input: the recording, or the 10x semi-synthetic one")
         if name == "finalize":
             command.add_argument("--stage", choices=("select", "test", "both"), default="both")
         else:
