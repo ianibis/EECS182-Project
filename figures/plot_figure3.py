@@ -2,6 +2,7 @@
 """Draw the principal EECS182 few-shot comparison from verified saved outputs."""
 import argparse
 import json
+import io
 from pathlib import Path
 
 import matplotlib
@@ -32,6 +33,7 @@ STYLE = {
     "transformer_final": ("Final Transformer ensemble", "#009E73", "o", "-"),
     "labels_only": ("Labels-only", "#464646", None, (0,(3,2.1))),
     "ridge_task5_refit": ("Ridge (within ON)", "#7A5195", "D", (0,(4.8,1.4,1,1.4))),
+    "eegnet_lora_ensemble": ("EEGNet + LoRA (separate masks)", "#CC79A7", "P", "--"),
 }
 
 
@@ -139,10 +141,51 @@ def plot(summary,frequency,stem,out):
     plt.close(fig)
 
 
+def plot_lora_r2(summary, out, lora_root=None, lora_ref="origin/eegnet-lora"):
+    """Separate comparison: existing common-mask R² and native LoRA R².
+    
+    Do not add LoRA to Pearson/RMSE panels or the common-mask data table.
+    LoRA score CSVs have neither metric nor trial-level prediction arrays.
+    """
+    from plot_supplementary import read_lora
+    fig, axes = plt.subplots(1, 2, figsize=(7.5, 3.3), layout="constrained")
+    for ax, variant, suffix, title in zip(
+            axes, INPUTS, ("", "_amp10"), ROW_LABELS):
+        rows = summary[summary.frequency_hz.eq("pooled") &
+                       summary.query_data.eq(variant) & summary.metric.eq("r2_mean")]
+        for model in POTENTIAL:
+            g = rows[rows.model.eq(model)].sort_values("k")
+            if g.empty:
+                continue
+            if g.k.duplicated().any():
+                raise ValueError(f"Ambiguous Figure 3 rows for {model}; resolve aggregation/context first")
+            label, color, marker, ls = STYLE[model]
+            ax.errorbar(g.k, g.value, yerr=[g.value-g.ci_low, g.ci_high-g.value],
+                        color=color, marker=marker, ls=ls, label=label, capsize=2)
+        path = f"task4_results/task4_4{suffix}_summary.csv"
+        g = pd.read_csv(io.StringIO(read_lora(path, lora_root, lora_ref)))
+        g = g[g.method.eq("eegnet_lora_ensemble")].sort_values("k")
+        label, color, marker, ls = STYLE["eegnet_lora_ensemble"]
+        ax.errorbar(g.k, g.r2, yerr=[g.r2-g.ci_low, g.ci_high-g.r2],
+                    color=color, marker=marker, ls=ls, label=label, capsize=2)
+        ax.set_yscale("symlog", linthresh=.15)
+        ax.axhline(0, color="gray", lw=.7, ls=":")
+        ax.set(title=title, xlabel="Calibration trials, k", ylabel=r"$R^2$")
+        ax.set_xticks(KS)
+        ax.legend(frameon=False, fontsize=7)
+    fig.suptitle("Descriptive comparison: original common-mask results and native LoRA results")
+    for ext in ("pdf", "svg", "png"):
+        fig.savefig(out / f"figure3_with_lora_r2.{ext}", dpi=300, bbox_inches="tight")
+    plt.close(fig)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--source-dir", type=Path, default=HERE / "source_data")
     parser.add_argument("--output-dir", type=Path, default=HERE.parent / "figures")
+    parser.add_argument("--include-lora", action="store_true", help="Also export native-mask LoRA R² comparison")
+    parser.add_argument("--lora-root", type=Path)
+    parser.add_argument("--lora-ref", default="origin/eegnet-lora")
     args = parser.parse_args()
     source, out = args.source_dir, args.output_dir
     def read(name):
@@ -156,6 +199,8 @@ def main():
     configure_fonts()
     for freq, stem in (("pooled", "figure3"), (3, "figure3_3hz"), (20, "figure3_20hz")):
         plot(summary, freq, stem, out)
+    if args.include_lora:
+        plot_lora_r2(summary, out, args.lora_root, args.lora_ref)
 
 
 if __name__ == "__main__":
