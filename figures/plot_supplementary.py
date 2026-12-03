@@ -155,7 +155,6 @@ def baseline_histories(out, extra_history=None):
                      "val_neural_gain", "Validation neural gain", "#a45d43"))
     for prefix, label, color in [
         ("eegnet_seed", "EEGNet OFF", "#526779"),
-        ("eegnet_synthetic_frequencies_seed", "EEGNet + sine", "#00866d"),
     ]:
         frames = []
         for p in sorted((ROOT / "task4/training_logs").glob(prefix + "*.json")):
@@ -205,7 +204,7 @@ def baseline_histories(out, extra_history=None):
         save(fig, out, "baseline_" + metric_type + "_curves")
 
 
-def lora_figures(out, root=None, ref="origin/eegnet-lora"):
+def lora_figures(out, root=None, ref="origin/eegnet-lora", diagnostics=False):
     scores = []
     for arm, suffix in (("Recorded stimulation", ""), ("10× artifact", "_amp10")):
         path = f"task4_results/task4_4{suffix}_summary.csv"
@@ -216,23 +215,8 @@ def lora_figures(out, root=None, ref="origin/eegnet-lora"):
         scores.append(d)
     scores = pd.concat(scores, ignore_index=True)
     scores.to_csv(out / "eegnet_lora_calibration_source.csv", index=False)
-    fig, axes = plt.subplots(1, 2, figsize=(8, 3.1), layout="constrained")
-    for ax, (arm, d) in zip(axes, scores.groupby("arm", sort=False)):
-        for method, label, color in [
-            ("eegnet_lora", "Mean individual model", "#526779"),
-            ("eegnet_lora_ensemble", "Five-seed ensemble", "#00866d"),
-        ]:
-            g = d[d.method.eq(method)].sort_values("k")
-            ax.errorbar(g.k, g.r2, yerr=[g.r2-g.ci_low, g.ci_high-g.r2],
-                        marker="o", color=color, capsize=2, label=label)
-        ax.axhline(0, color="gray", ls=":", lw=1)
-        ax.set_title(arm)
-        ax.set_xlabel("Calibration trials, k")
-        ax.set_ylabel("Query R²")
-        ax.set_xticks(KS)
-        ax.legend(frameon=False, fontsize=8)
-    fig.suptitle("EEGNet–LoRA (k=0: unadapted EEGNet)")
-    save(fig, out, "figure3_eegnet_lora")
+    if not diagnostics:
+        return scores
 
     selection = pd.read_csv(io.StringIO(read_lora(
         "task4_results/task4_4_lora_selection_summary.csv", root, ref)))
@@ -334,7 +318,6 @@ def cost_figures(out, times, lora_scores=None):
         ax.set_ylabel("Saved test R² (mean individual scores)")
         ax.set_title(arm)
         ax.legend(frameon=False, fontsize=8)
-    fig.suptitle("Descriptive accuracy–size comparison; source-specific query masks")
     save(fig, out, "accuracy_vs_parameters")
 
 
@@ -380,28 +363,19 @@ def saved_r2_comparison(out, lora_scores=None):
         ax.set(title=arm, xlabel="Calibration trials, k", ylabel="Saved query R²")
         ax.set_xticks(KS)
         ax.legend(frameon=False, fontsize=7)
-    fig.suptitle("Archived/native results: different masks, draws and aggregation")
     save(fig, out, "saved_r2_comparison")
 
 
 def full_metric_figures(out, metrics_dir, source_dir):
-    from plot_figure3 import read_lora_metrics, plot_lora_metrics, summarize as summarize_models
+    from plot_figure3 import read_lora_metrics, set_metric_axis
     from plot_figure5 import summarize as summarize_transformers
 
     lora = read_lora_metrics(metrics_dir)
-    plot_lora_metrics(pd.DataFrame(), lora, out, native_only=True)
-    matched = source_dir / "matched_per_draw.csv"
-    if matched.is_file():
-        _, summary = summarize_models(pd.read_csv(matched, float_precision="round_trip"))
-        plot_lora_metrics(summary, lora, out)
-    else:
-        print(f"Skipped all-model r/RMSE comparison: missing {matched}")
-
     ablation = source_dir / "figure5_curve_per_seed.csv"
     if not ablation.is_file():
         print(f"Skipped full accuracy/parameter comparison: missing {ablation}")
         return
-    _, transformer, _ = summarize_transformers(pd.read_csv(ablation, float_precision="round_trip"))
+    _, transformer, _ = summarize_transformers(pd.read_csv(ablation))
     parameter_table = pd.read_csv(out / "parameter_counts.csv").set_index("model")
     labels = {"original": "Original Transformer", "calibrated": "Transformer + ridge",
               "final": "Transformer + ridge + jitter"}
@@ -438,9 +412,10 @@ def full_metric_figures(out, metrics_dir, source_dir):
             ax.set_xscale("log")
             ax.set(title="Recorded stimulation" if arm == "recorded" else "10× artifact",
                    xlabel="Parameters per model", ylabel=ylabel)
+            set_metric_axis(ax, d, metric.removesuffix("_mean"))
             ax.grid(axis="y", alpha=.2)
     axes[0,0].legend(frameon=False, fontsize=7)
-    fig.suptitle("Accuracy–size, k=20, mean individual scores; common vs native masks")
+    fig.suptitle("Accuracy vs. model size, k=20")
     save(fig, out, "accuracy_vs_parameters_metrics")
 
 
@@ -450,6 +425,8 @@ def main():
     parser.add_argument("--lora-root", type=Path)
     parser.add_argument("--lora-ref", default="origin/eegnet-lora")
     parser.add_argument("--skip-lora", action="store_true")
+    parser.add_argument("--lora-diagnostics", action="store_true",
+                        help="Optionally export LoRA rank selection and adaptation-loss diagnostics")
     parser.add_argument("--extra-history", type=Path)
     parser.add_argument("--lora-metrics-dir", type=Path)
     parser.add_argument("--source-dir", type=Path, default=ROOT/"figures"/"source_data")
@@ -458,15 +435,15 @@ def main():
     out.mkdir(parents=True, exist_ok=True)
     times = transformer_figures(out)
     baseline_histories(out, args.extra_history)
-    lora = None if args.skip_lora else lora_figures(out, args.lora_root, args.lora_ref)
+    lora = None if args.skip_lora else lora_figures(out, args.lora_root, args.lora_ref, args.lora_diagnostics)
     cost_figures(out, times, lora)
     saved_r2_comparison(out, lora)
     metrics_dir = args.lora_metrics_dir
     if metrics_dir is None and not args.skip_lora:
-        candidate = (args.lora_root or ROOT) / "task4_results"
-        if all((candidate / f"task4_4_metrics_{arm}_summary.csv").is_file()
-               for arm in ("recorded", "amp10")):
-            metrics_dir = candidate
+        root = (args.lora_root or ROOT) / "task4_results"
+        metrics_dir = next((candidate for candidate in (root / "archived_only", root)
+                            if all((candidate / f"task4_4_metrics_{arm}_summary.csv").is_file()
+                                   for arm in ("recorded", "amp10"))), None)
     if metrics_dir is not None and not args.skip_lora:
         full_metric_figures(out, metrics_dir, args.source_dir)
 
