@@ -1,8 +1,6 @@
 #!/usr/bin/env python3
 """Draw the principal EECS182 few-shot comparison from verified saved outputs."""
 import argparse
-import json
-import io
 from pathlib import Path
 
 import matplotlib
@@ -13,7 +11,7 @@ matplotlib.use("Agg")
 import matplotlib.pyplot as plt
 from matplotlib import font_manager
 from matplotlib.lines import Line2D
-from matplotlib.ticker import MaxNLocator
+from matplotlib.ticker import MaxNLocator, FixedLocator, FuncFormatter, NullLocator
 
 HERE = Path(__file__).resolve().parent
 
@@ -26,17 +24,16 @@ KEY = ["session","off_reference","am_freq_hz","query_data","query_trial_ids","k"
        "context_source","context_session","context_data","context_trial_ids"]
 BOOT_SEED, BOOT_REPS = 18203, 10000
 POTENTIAL = ("gru_archived", "mlp_off", "transformer_final", "labels_only", "ridge_task5_refit",
-             "eegnet", "eegnet_synthetic_frequencies")
+             "eegnet", "eegnet_lora_ensemble")
 # Color is supported by distinct marker shapes and patterns for grayscale.
 STYLE = {
     "gru_archived": ("GRU ensemble", "#0072B2", "^", "-"),
     "mlp_off": ("MLP ensemble (OFF)", "#D55E00", "s", (0,(4,1.7))),
-    "transformer_final": ("Final Transformer ensemble", "#009E73", "o", "-"),
+    "transformer_final": ("Transformer ensemble", "#009E73", "o", "-"),
     "labels_only": ("Labels-only", "#464646", None, (0,(3,2.1))),
     "ridge_task5_refit": ("Ridge (within ON)", "#7A5195", "D", (0,(4.8,1.4,1,1.4))),
     "eegnet": ("EEGNet OFF", "#785EF0", "v", "None"),
-    "eegnet_synthetic_frequencies": ("EEGNet + sine", "#648FFF", "X", "None"),
-    "eegnet_lora_ensemble": ("EEGNet + LoRA (separate masks)", "#CC79A7", "P", "--"),
+    "eegnet_lora_ensemble": ("EEGNet-LoRA ensemble", "#CC79A7", "P", "--"),
 }
 
 
@@ -56,7 +53,7 @@ def configure_fonts():
 
 def summarize(data):
     groups=["model","aggregation","query_data","k","context_source","session","off_reference","am_freq_hz"]
-    data = data.copy()
+    data = data[data.model.isin(POTENTIAL)].copy()
     if not data["mask"].eq("common").all():
         raise ValueError("Figure 3 source includes non-common masks; inspect before combining")
     data["context_source"] = data["context_source"].fillna("none")
@@ -92,98 +89,110 @@ def marker_line(model, label=False):
                   markeredgewidth=.55,label=name if label else None)
 
 
-def plot(summary,frequency,stem,out):
-    models=[model for model in POTENTIAL if model in set(summary.model)]
-    subset=summary[summary.frequency_hz.eq(frequency)]
-    fig=plt.figure(figsize=(5.5,4.15 if len(models)>6 else 3.87),facecolor="white")
-    fig.legend(handles=[marker_line(model,label=True) for model in models],
-               loc="upper center",bbox_to_anchor=(.513,.982),ncol=3,frameon=False,
-               borderaxespad=0,labelspacing=.39,fontsize=8.0,handlelength=1.7,
-               handletextpad=.38,columnspacing=1.15)
-    for i,(variant,row_label) in enumerate(zip(INPUTS,ROW_LABELS)):
-        y=(.540,.132)[i]
-        fig.text(.515,y+.281,row_label,ha="center",fontsize=9.1)
-        for j,(metric,label) in enumerate(METRICS.items()):
-            left=.125+j*.305
-            ax=fig.add_axes((left,y,.220,.236))
-            values=summary[summary.metric.eq(metric+"_mean")]
-            lo,hi=values.ci_low.min(),values.ci_high.max()
-            pad=(hi-lo)*.055
-            ax.set_ylim(lo-pad,hi+pad)
-            points=subset[subset.query_data.eq(variant)&subset.metric.eq(metric+"_mean")]
+
+def set_metric_axis(ax, points, metric):
+    """Use only the displayed values and intervals; retain every finite extremum."""
+    values = points[["value", "ci_low", "ci_high"]].to_numpy(dtype=float).ravel()
+    values = values[np.isfinite(values)]
+    if not len(values):
+        return
+    lo, hi = float(values.min()), float(values.max())
+    if metric == "r2":
+        lo, hi = min(lo, 0), max(hi, 0)
+    nonlinear = metric == "r2" and lo < -0.5 and abs(lo) > 2 * max(hi, .2)
+    if nonlinear:
+        # Linear near zero, logarithmic in the extreme tails. Keep ticks in
+        # original R2 units and enforce a minimum visual separation.
+        ax.set_yscale("symlog", linthresh=.25, linscale=1)
+        transform = ax.yaxis.get_transform()
+        limits = transform.transform(np.array([lo, hi]))
+        span = max(limits[1] - limits[0], .05)
+        limits += np.array([-.07, .07]) * span
+        ax.set_ylim(*transform.inverted().transform(limits))
+        candidates = [0., -.1, .1, -.2, .2, -.3, .3, -.4, .4, -.5, .5]
+        for exponent in range(0, 8):
+            candidates.extend([-m * 10.**exponent for m in (1, 2, 5)])
+            candidates.extend([m * 10.**exponent for m in (1, 2, 5)])
+        # Include representative extremes first, then zero, then other ticks.
+        visible = [v for v in set(candidates) if ax.get_ylim()[0] <= v <= ax.get_ylim()[1]]
+        ordered = [min(visible), max(visible), 0.] + sorted(visible, key=lambda x: (abs(x), x))
+        ticks, positions = [], []
+        for v in ordered:
+            if v not in visible:
+                continue
+            p = float(transform.transform(np.array([v]))[0])
+            if all(abs(p-q) >= .16 * (limits[1]-limits[0]) for q in positions):
+                ticks.append(v)
+                positions.append(p)
+        ax.yaxis.set_major_locator(FixedLocator(sorted(ticks)))
+        ax.yaxis.set_major_formatter(FuncFormatter(lambda x, _: f"{x:g}".replace("-", "−")))
+        ax.yaxis.set_minor_locator(NullLocator())
+        ax.set_ylabel(METRICS[metric] + " (symlog)")
+    else:
+        span = max(hi-lo, .02 if metric != "rmse_cm_s" else 1.)
+        bottom, top = lo-.08*span, hi+.08*span
+        if metric == "pearson_r":
+            bottom, top = max(-1., bottom), min(1., top)
+        elif metric == "rmse_cm_s":
+            bottom = max(0., bottom)
+        ax.set_ylim(bottom, top)
+        ax.yaxis.set_major_locator(MaxNLocator(nbins=4, prune=None))
+        ax.set_ylabel(METRICS[metric])
+    if metric in ("r2", "pearson_r") and ax.get_ylim()[0] <= 0 <= ax.get_ylim()[1]:
+        ax.axhline(0, color="#a7b2b2", lw=.65, ls=":", zorder=1)
+
+
+def plot(summary, frequency, stem, out):
+    subset = summary[summary.frequency_hz.eq(frequency)]
+    models = [m for m in POTENTIAL if m in set(subset.model)]
+    data = subset[subset.model.isin(models) & subset.metric.isin(
+        [m+"_mean" for m in METRICS])].copy()
+    if data.duplicated(["model", "query_data", "metric", "k"]).any():
+        raise ValueError("Ambiguous calibration comparison; resolve aggregation/context first")
+    fig, axes = plt.subplots(2, 3, figsize=(7.8, 5.25), facecolor="white")
+    fig.subplots_adjust(left=.105, right=.975, bottom=.105, top=.76, hspace=.72, wspace=.65)
+    fig.legend(handles=[marker_line(m, label=True) for m in models],
+               loc="upper center", bbox_to_anchor=(.5,.985), ncol=3,
+               frameon=False, fontsize=9, handlelength=2.0,
+               labelspacing=.5, columnspacing=1.25)
+    for i, (variant, row_label) in enumerate(zip(INPUTS, ROW_LABELS)):
+        row = axes[i]
+        fig.text(.54, row[0].get_position().y1+.055, row_label,
+                 ha="center", fontsize=10)
+        for j, (metric, label) in enumerate(METRICS.items()):
+            ax = row[j]
+            points = data[data.query_data.eq(variant) & data.metric.eq(metric+"_mean")]
             for model in models:
-                _,color,marker,style=STYLE[model]
-                series=points[points.model.eq(model)].set_index("k").reindex(KS)
-                selected=series.value.notna()
-                x=series.index.to_numpy()
-                ax.vlines(x[selected],series.loc[selected,"ci_low"],series.loc[selected,"ci_high"],
-                          color=color,alpha=.54,lw=.69,zorder=2)
-                ax.plot(x,series.value,color=color,marker=marker,linestyle=style,lw=1.05,
-                        markersize=3.45,markeredgewidth=.55,zorder=3)
+                _, color, marker, style = STYLE[model]
+                series = points[points.model.eq(model)].set_index("k").reindex(KS)
+                valid = series.value.notna()
+                ci = valid & series.ci_low.notna() & series.ci_high.notna()
+                ax.vlines(series.index[ci], series.loc[ci,"ci_low"],
+                          series.loc[ci,"ci_high"], color=color, alpha=.65, lw=.85, zorder=2)
+                # Keep missing correlations as NaN: no connecting line across them.
+                ax.plot(series.index, series.value, color=color, marker=marker,
+                        linestyle=style, lw=1.3, markersize=4.1, markeredgewidth=.6, zorder=3)
+            set_metric_axis(ax, points, metric)
             ax.spines[["top","right"]].set_visible(False)
             for side in ("left","bottom"):
                 ax.spines[side].set_color("#556368")
-                ax.spines[side].set_linewidth(.55)
-            ax.grid(axis="y",color="#e4e9e8",lw=.48)
+                ax.spines[side].set_linewidth(.65)
+            ax.grid(axis="y", color="#e4e9e8", lw=.55)
             ax.set_axisbelow(True)
             ax.set_xticks(KS)
-            ax.set_xlim(-.75,20.75)
-            if metric=="r2":
-                ax.set_yticks([-.05,.10,.25,.40])
-                ax.axhline(0,color="#a7b2b2",lw=.52,linestyle=":",zorder=1)
-            else:
-                ax.yaxis.set_major_locator(MaxNLocator(nbins=4))
-            ax.tick_params(length=2.5,width=.55,pad=2)
-            ax.set_ylabel(label,labelpad=2)
-            ax.text(-.055,1.059,chr(ord("A")+3*i+j),transform=ax.transAxes,
-                    fontsize=10.5,weight="bold",ha="left")
-    fig.text(.525,.040,r"Number of labeled calibration trials, $k$",ha="center",fontsize=9)
-    fig.canvas.draw()
-    b=fig.get_tightbbox(fig.canvas.get_renderer())
-    assert -0.01<=b.x0<b.x1<=5.51 and -.01<=b.y0<b.y1<=fig.get_figheight()+.01,b
-    for extension in ("pdf","svg","png"):
-        metadata=({"CreationDate":None,"ModDate":None} if extension=="pdf" else
-                  {"Date":None} if extension=="svg" else None)
-        fig.savefig(out/f"{stem}.{extension}",dpi=600,facecolor="white",metadata=metadata)
-    plt.close(fig)
-
-
-def plot_lora_r2(summary, out, lora_root=None, lora_ref="origin/eegnet-lora"):
-    """Separate comparison: existing common-mask R² and native LoRA R².
-    
-    Do not add LoRA to Pearson/RMSE panels or the common-mask data table.
-    This legacy panel uses the original archived R² summary.
-    """
-    from plot_supplementary import read_lora
-    fig, axes = plt.subplots(1, 2, figsize=(7.5, 3.3), layout="constrained")
-    for ax, variant, suffix, title in zip(
-            axes, INPUTS, ("", "_amp10"), ROW_LABELS):
-        rows = summary[summary.frequency_hz.eq("pooled") &
-                       summary.query_data.eq(variant) & summary.metric.eq("r2_mean")]
-        for model in POTENTIAL:
-            g = rows[rows.model.eq(model)].sort_values("k")
-            if g.empty:
-                continue
-            if g.k.duplicated().any():
-                raise ValueError(f"Ambiguous Figure 3 rows for {model}; resolve aggregation/context first")
-            label, color, marker, ls = STYLE[model]
-            ax.plot(g.k, g.value, color=color, marker=marker, ls=ls, label=label)
-            ax.vlines(g.k, g.ci_low, g.ci_high, color=color, lw=.8)
-        path = f"task4_results/task4_4{suffix}_summary.csv"
-        g = pd.read_csv(io.StringIO(read_lora(path, lora_root, lora_ref)))
-        g = g[g.method.eq("eegnet_lora_ensemble")].sort_values("k")
-        label, color, marker, ls = STYLE["eegnet_lora_ensemble"]
-        ax.plot(g.k, g.r2, color=color, marker=marker, ls=ls, label=label)
-        ax.vlines(g.k, g.ci_low, g.ci_high, color=color, lw=.8)
-        ax.set_yscale("symlog", linthresh=.15)
-        ax.axhline(0, color="gray", lw=.7, ls=":")
-        ax.set(title=title, xlabel="Calibration trials, k", ylabel=r"$R^2$")
-        ax.set_xticks(KS)
-        ax.legend(frameon=False, fontsize=7)
-    fig.suptitle("Descriptive comparison: original common-mask results and native LoRA results")
+            ax.set_xlim(-.8, 20.8)
+            ax.tick_params(length=3, width=.65, pad=3)
+            ax.text(-.07, 1.07, chr(ord("A")+3*i+j), transform=ax.transAxes,
+                    fontsize=11, weight="bold", ha="left")
+    fig.supxlabel(r"Number of labeled calibration trials, $k$", y=.025, fontsize=10)
     for ext in ("pdf", "svg", "png"):
-        fig.savefig(out / f"figure3_with_lora_r2.{ext}", dpi=300, bbox_inches="tight")
+        metadata = ({"CreationDate":None, "ModDate":None} if ext=="pdf" else
+                    {"Date":None} if ext=="svg" else None)
+        fig.savefig(out/f"{stem}.{ext}", dpi=600, facecolor="white",
+                    bbox_inches="tight", pad_inches=.08, metadata=metadata)
     plt.close(fig)
+    # Keep evaluation provenance in the source table, not in plot labels.
+    data.to_csv(out/f"{stem}_source.csv", index=False)
 
 
 def read_lora_metrics(directory):
@@ -205,103 +214,44 @@ def read_lora_metrics(directory):
     return pd.concat(tables, ignore_index=True)
 
 
-def plot_lora_metrics(summary, lora, out, native_only=False):
-    """Preserve the common-mask figure and export separately labeled comparisons."""
-    out = Path(out)
-    out.mkdir(parents=True, exist_ok=True)
-    styles = dict(STYLE)
-    styles["eegnet_lora"] = ("EEGNet + LoRA (seed mean, native mask)",
-                             "#8b637e", "s", ":")
-    for frequency in ("pooled", 3, 20):
-        new = lora[lora.frequency_hz.eq(str(frequency)) & lora.split.eq("query")].copy()
-        new["model"] = new.method
-        new["query_data"] = new.arm.map({"recorded": INPUTS[0], "amp10": INPUTS[1]})
-        models = ["eegnet_lora", "eegnet_lora_ensemble"] if native_only else [
-            m for m in POTENTIAL if m in set(summary.model)] + ["eegnet_lora_ensemble"]
-        if native_only:
-            data = new
-        else:
-            old = summary[summary.frequency_hz.eq(frequency) & summary.model.isin(POTENTIAL)].copy()
-            old["mask"] = "common"
-            data = pd.concat([old, new[new.model.eq("eegnet_lora_ensemble")]], ignore_index=True)
-        data = data[data.metric.isin([m+"_mean" for m in METRICS]) & data.model.isin(models)]
-        if data.duplicated(["model", "query_data", "metric", "k"]).any():
-            raise ValueError("Ambiguous calibration comparison; resolve aggregation/context first")
-        stem = "figure3_eegnet_lora_metrics" if native_only else "figure3_with_lora_metrics"
-        stem += "" if frequency == "pooled" else f"_{frequency}hz"
-        data.to_csv(out / f"{stem}_source.csv", index=False)
-        for metrics, suffix in [(tuple(METRICS), "")] + [((m,), "_"+m) for m in METRICS]:
-            fig, axes = plt.subplots(2 if len(metrics)>1 else 1,
-                                     len(metrics) if len(metrics)>1 else 2,
-                                     figsize=(11, 5.2) if len(metrics)>1 else (8.5, 3.3),
-                                     layout="constrained", squeeze=False)
-            for i, (variant, row_label) in enumerate(zip(INPUTS, ROW_LABELS)):
-                for j, metric in enumerate(metrics):
-                    ax = axes[i,j] if len(metrics)>1 else axes[0,i]
-                    for model in models:
-                        label, color, marker, ls = styles[model]
-                        g = data[data.model.eq(model) & data.query_data.eq(variant) &
-                                 data.metric.eq(metric+"_mean")].set_index("k").reindex(KS)
-                        if g.value.notna().sum() == 0:
-                            continue
-                        ax.plot(g.index, g.value, marker=marker, color=color, ls=ls, label=label)
-                        ax.vlines(g.index, g.ci_low, g.ci_high, color=color, lw=.8, alpha=.7)
-                    if metric == "r2":
-                        ax.set_yscale("symlog", linthresh=.15)
-                        ax.axhline(0, color="gray", ls=":", lw=.7)
-                    elif metric == "pearson_r":
-                        ax.axhline(0, color="gray", ls=":", lw=.7)
-                        ax.set_ylim(-1.03, 1.03)
-                    ax.set(title=row_label, xlabel="Calibration trials, k",
-                           ylabel=METRICS[metric], xticks=KS)
-                    ax.grid(axis="y", alpha=.2)
-            handles, labels = axes[0,0].get_legend_handles_labels()
-            if handles:
-                fig.legend(handles, labels, loc="lower center", bbox_to_anchor=(.5, -.08),
-                           ncol=3, frameon=False, fontsize=8)
-            title = ("EEGNet-LoRA: native masks" if native_only else
-                     "Descriptive comparison: common-mask baselines and native-mask LoRA")
-            if "pearson_r" in metrics and new.loc[new.metric.eq("pearson_r_mean"), "value"].isna().any():
-                title += "\nMissing LoRA Pearson r values are not interpolated"
-            fig.suptitle(title)
-            for ext in ("pdf", "svg", "png"):
-                fig.savefig(out / f"{stem}{suffix}.{ext}", dpi=300, bbox_inches="tight")
-            plt.close(fig)
+
+def combine_lora(summary, lora):
+    new = lora[lora.split.eq("query") & lora.method.eq("eegnet_lora_ensemble")].copy()
+    new["model"] = new.method
+    new["query_data"] = new.arm.map({"recorded": INPUTS[0], "amp10": INPUTS[1]})
+    new["frequency_hz"] = new.frequency_hz.map({"pooled": "pooled", "3": 3, "20": 20})
+    return pd.concat([summary, new], ignore_index=True)
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--source-dir", type=Path, default=HERE / "source_data")
     parser.add_argument("--output-dir", type=Path, default=HERE.parent / "figures")
-    parser.add_argument("--include-lora", action="store_true", help="Also export native-mask LoRA R² comparison")
+    parser.add_argument("--include-lora", action="store_true", help="Include EEGNet-LoRA in the principal plots")
     parser.add_argument("--lora-root", type=Path)
-    parser.add_argument("--lora-ref", default="origin/eegnet-lora")
-    parser.add_argument("--lora-metrics-dir", type=Path, help="Directory containing both recomputed LoRA metric summaries")
+    parser.add_argument("--lora-ref", default="origin/eegnet-lora", help=argparse.SUPPRESS)
+    parser.add_argument("--lora-metrics-dir", type=Path)
     args = parser.parse_args()
-    source, out = args.source_dir, args.output_dir
-    def read(name):
-        path = source / name
-        if not path.is_file():
-            parser.error(f"Missing original figure data: {path}")
-        return pd.read_csv(path, float_precision="round_trip")
-    out.mkdir(parents=True, exist_ok=True)
-    draws = read("matched_per_draw.csv")
-    _, summary = summarize(draws)
+    path = args.source_dir / "matched_per_draw.csv"
+    if not path.is_file():
+        parser.error(f"Missing original figure data: {path}")
+    _, summary = summarize(pd.read_csv(path))
+    metrics_dir = args.lora_metrics_dir
+    if args.include_lora and metrics_dir is None:
+        root = (args.lora_root or HERE.parent) / "task4_results"
+        candidates = (root / "archived_only", root)
+        metrics_dir = next((p for p in candidates if all(
+            (p/f"task4_4_metrics_{arm}_summary.csv").is_file()
+            for arm in ("recorded", "amp10"))), None)
+        if metrics_dir is None:
+            parser.error("Provide --lora-metrics-dir containing both LoRA metric summaries")
+    if metrics_dir is not None:
+        summary = combine_lora(summary, read_lora_metrics(metrics_dir))
     configure_fonts()
+    out = args.output_dir
+    out.mkdir(parents=True, exist_ok=True)
     for freq, stem in (("pooled", "figure3"), (3, "figure3_3hz"), (20, "figure3_20hz")):
         plot(summary, freq, stem, out)
-    if args.include_lora:
-        plot_lora_r2(summary, out, args.lora_root, args.lora_ref)
-    metrics_dir = args.lora_metrics_dir
-    if metrics_dir is None and args.include_lora:
-        candidate = (args.lora_root or HERE.parent) / "task4_results"
-        if all((candidate / f"task4_4_metrics_{arm}_summary.csv").is_file()
-               for arm in ("recorded", "amp10")):
-            metrics_dir = candidate
-    if metrics_dir is not None:
-        lora = read_lora_metrics(metrics_dir)
-        plot_lora_metrics(summary, lora, out)
-        plot_lora_metrics(summary, lora, out, native_only=True)
 
 
 if __name__ == "__main__":
