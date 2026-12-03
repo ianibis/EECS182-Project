@@ -92,59 +92,60 @@ def marker_line(model, label=False):
 
 
 def set_metric_axis(ax, points, metric):
-    """Determine a metric scale from all supplied values and intervals."""
+    """Tight bounds including all observed points and confidence intervals."""
     values = points[["value", "ci_low", "ci_high"]].to_numpy(dtype=float).ravel()
     values = values[np.isfinite(values)]
     if not len(values):
         return
     lo, hi = float(values.min()), float(values.max())
-    if metric == "r2":
-        lo, hi = min(lo, 0), max(hi, 0)
-    nonlinear = metric == "r2" and lo < -0.5 and abs(lo) > 2 * max(hi, .2)
+    nonlinear = metric == "r2" and lo < -.5 and abs(lo) > 2 * max(hi, .2)
     if nonlinear:
-        # Linear near zero, logarithmic in the extreme tails. Keep ticks in
-        # original R2 units and enforce a minimum visual separation.
-        ax.set_yscale("symlog", linthresh=.25, linscale=1)
+        ax.set_yscale("symlog", linthresh=.4, linscale=1)
         transform = ax.yaxis.get_transform()
-        limits = transform.transform(np.array([lo, hi]))
-        span = max(limits[1] - limits[0], .05)
-        limits += np.array([-.07, .07]) * span
-        lower = transform.inverted().transform(limits)[0]
-        upper = min(1., hi + .08 * max(hi, .25))
+        bounds = transform.transform(np.array([lo, hi]))
+        span = max(bounds[1]-bounds[0], .02)
+        bounds += np.array([-.03, .03])*span
+        lower, upper = transform.inverted().transform(bounds)
+        upper = min(1., upper)
         ax.set_ylim(lower, upper)
-        limits = transform.transform(np.array([lower, upper]))
-        candidates = [0., -.1, .1, -.2, .2, -.3, .3, -.4, .4, -.5, .5]
-        for exponent in range(0, 8):
-            candidates.extend([-m * 10.**exponent for m in (1, 2, 5)])
-            candidates.extend([m * 10.**exponent for m in (1, 2, 5)])
-        # Include representative extremes first, then zero, then other ticks.
-        visible = [v for v in set(candidates) if ax.get_ylim()[0] <= v <= ax.get_ylim()[1]]
-        ordered = [0., min(visible), max(visible)] + sorted(visible, key=lambda x: (abs(x), x))
+        bounds = transform.transform(np.array([lower, upper]))
+        candidates = list(np.round(np.arange(-.4, 1.01, .1), 10))
+        candidates += [-.5, -.6, -.8]
+        for exponent in range(8):
+            candidates += [-m*10.**exponent for m in (1, 2, 5)]
+        visible = sorted(set(v for v in candidates if lower <= v <= upper))
+        if not visible:
+            visible = [lo, hi]
+        # Prioritize zero, then the extreme ticks, then fill intermediate positions.
+        ordered = [0., visible[0], visible[-1]] + sorted(visible, key=lambda x: (abs(x), x))
         ticks, positions = [], []
         for v in ordered:
-            if v not in visible:
+            if not lower <= v <= upper:
                 continue
             p = float(transform.transform(np.array([v]))[0])
-            if all(abs(p-q) >= .16 * (limits[1]-limits[0]) for q in positions):
+            if all(abs(p-q) >= .105*(bounds[1]-bounds[0]) for q in positions):
                 ticks.append(v)
                 positions.append(p)
         ax.yaxis.set_major_locator(FixedLocator(sorted(ticks)))
-        ax.yaxis.set_major_formatter(FuncFormatter(lambda x, _: f"{x:g}".replace("-", "−")))
         ax.yaxis.set_minor_locator(NullLocator())
-        ax.set_ylabel(METRICS[metric])
     else:
+        ax.set_yscale("linear")
         span = max(hi-lo, .02 if metric != "rmse_cm_s" else 1.)
-        bottom, top = lo-.08*span, hi+.08*span
+        bottom, top = lo-.035*span, hi+.035*span
         if metric == "pearson_r":
             bottom, top = max(-1., bottom), min(1., top)
+            if lo >= 0:
+                bottom = max(0., bottom)
         elif metric == "r2":
             top = min(1., top)
+            if lo >= 0:
+                bottom = max(0., bottom)
         elif metric == "rmse_cm_s":
             bottom = max(0., bottom)
         ax.set_ylim(bottom, top)
-        ax.yaxis.set_major_locator(MaxNLocator(nbins=4, prune=None))
-        ax.yaxis.set_major_formatter(FuncFormatter(lambda x, _: f"{x:g}".replace("-", "−")))
-        ax.set_ylabel(METRICS[metric])
+        ax.yaxis.set_major_locator(MaxNLocator(nbins=7 if metric == "r2" else 5))
+    ax.yaxis.set_major_formatter(FuncFormatter(lambda x, _: f"{x:.4g}".replace("-", "−")))
+    ax.set_ylabel(METRICS[metric])
     if metric in ("r2", "pearson_r") and ax.get_ylim()[0] <= 0 <= ax.get_ylim()[1]:
         ax.axhline(0, color="#a7b2b2", lw=.65, ls=":", zorder=1)
 
@@ -156,8 +157,7 @@ def plot(summary, frequency, stem, out):
         [m+"_mean" for m in METRICS])].copy()
     if data.duplicated(["model", "query_data", "metric", "k"]).any():
         raise ValueError("Ambiguous calibration comparison; resolve aggregation/context first")
-    scale_data = summary[summary.model.isin(POTENTIAL) & summary.metric.isin(
-        [m+"_mean" for m in METRICS])]
+    scale_data = data
     fig, axes = plt.subplots(2, 3, figsize=(7.8, 4.65), facecolor="white", sharey="col", sharex=True)
     fig.subplots_adjust(left=.105, right=.975, bottom=.135, top=.80, hspace=.42, wspace=.52)
     fig.legend(handles=[marker_line(m, label=True) for m in models],
@@ -204,7 +204,7 @@ def plot(summary, frequency, stem, out):
                     {"Date":None} if ext=="svg" else None)
         fig.savefig(out/f"{stem}.{ext}", dpi=600, facecolor="white",
                     bbox_inches="tight", pad_inches=.08, metadata=metadata)
-    # The same metric has identical bounds and ticks in every panel and frequency.
+    # Match the two conditions within this frequency, not across separate figures.
     for j in range(3):
         assert np.allclose(axes[0,j].get_ylim(), axes[1,j].get_ylim())
         assert np.array_equal(axes[0,j].get_yticks(), axes[1,j].get_yticks())
