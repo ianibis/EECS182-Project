@@ -179,6 +179,85 @@ def plot_lora_r2(summary, out, lora_root=None, lora_ref="origin/eegnet-lora"):
     plt.close(fig)
 
 
+def read_lora_metrics(directory):
+    directory = Path(directory)
+    tables = []
+    for arm in ("recorded", "amp10"):
+        path = directory / f"task4_4_metrics_{arm}_summary.csv"
+        d = pd.read_csv(path, dtype={"frequency_hz": str})
+        if set(d.arm) != {arm} or set(d["mask"]) != {"native"}:
+            raise ValueError(f"Unexpected arm or mask: {path}")
+        query = d[d.split.eq("query")]
+        expected = {(method, freq, k, field)
+                    for method in ("eegnet_lora", "eegnet_lora_ensemble")
+                    for freq in ("pooled", "3", "20") for k in KS for field in FIELDS}
+        keys = ["method", "frequency_hz", "k", "metric"]
+        if query.duplicated(keys).any() or set(query[keys].itertuples(index=False, name=None)) != expected:
+            raise ValueError(f"Incomplete or ambiguous LoRA metrics: {path}")
+        tables.append(d)
+    return pd.concat(tables, ignore_index=True)
+
+
+def plot_lora_metrics(summary, lora, out, native_only=False):
+    """Preserve the common-mask figure and export separately labeled comparisons."""
+    out = Path(out)
+    out.mkdir(parents=True, exist_ok=True)
+    styles = dict(STYLE)
+    styles["eegnet_lora"] = ("EEGNet + LoRA (seed mean, native mask)",
+                             "#8b637e", "s", ":")
+    for frequency in ("pooled", 3, 20):
+        new = lora[lora.frequency_hz.eq(str(frequency)) & lora.split.eq("query")].copy()
+        new["model"] = new.method
+        new["query_data"] = new.arm.map({"recorded": INPUTS[0], "amp10": INPUTS[1]})
+        models = ["eegnet_lora", "eegnet_lora_ensemble"] if native_only else [
+            m for m in POTENTIAL if m in set(summary.model)] + ["eegnet_lora_ensemble"]
+        if native_only:
+            data = new
+        else:
+            old = summary[summary.frequency_hz.eq(frequency) & summary.model.isin(POTENTIAL)].copy()
+            old["mask"] = "common"
+            data = pd.concat([old, new[new.model.eq("eegnet_lora_ensemble")]], ignore_index=True)
+        data = data[data.metric.isin([m+"_mean" for m in METRICS]) & data.model.isin(models)]
+        if data.duplicated(["model", "query_data", "metric", "k"]).any():
+            raise ValueError("Ambiguous calibration comparison; resolve aggregation/context first")
+        stem = "figure3_eegnet_lora_metrics" if native_only else "figure3_with_lora_metrics"
+        stem += "" if frequency == "pooled" else f"_{frequency}hz"
+        data.to_csv(out / f"{stem}_source.csv", index=False)
+        for metrics, suffix in [(tuple(METRICS), "")] + [((m,), "_"+m) for m in METRICS]:
+            fig, axes = plt.subplots(2 if len(metrics)>1 else 1,
+                                     len(metrics) if len(metrics)>1 else 2,
+                                     figsize=(11, 5.2) if len(metrics)>1 else (8.5, 3.3),
+                                     layout="constrained", squeeze=False)
+            for i, (variant, row_label) in enumerate(zip(INPUTS, ROW_LABELS)):
+                for j, metric in enumerate(metrics):
+                    ax = axes[i,j] if len(metrics)>1 else axes[0,i]
+                    for model in models:
+                        label, color, marker, ls = styles[model]
+                        g = data[data.model.eq(model) & data.query_data.eq(variant) &
+                                 data.metric.eq(metric+"_mean")].set_index("k").reindex(KS)
+                        if g.value.notna().sum() == 0:
+                            continue
+                        ax.plot(g.index, g.value, marker=marker, color=color, ls=ls, label=label)
+                        ax.vlines(g.index, g.ci_low, g.ci_high, color=color, lw=.8, alpha=.7)
+                    if metric == "r2":
+                        ax.set_yscale("symlog", linthresh=.15)
+                        ax.axhline(0, color="gray", ls=":", lw=.7)
+                    elif metric == "pearson_r":
+                        ax.axhline(0, color="gray", ls=":", lw=.7)
+                        ax.set_ylim(-1.03, 1.03)
+                    ax.set(title=row_label, xlabel="Calibration trials, k",
+                           ylabel=METRICS[metric], xticks=KS)
+                    ax.grid(axis="y", alpha=.2)
+            handles, labels = axes[0,0].get_legend_handles_labels()
+            if handles:
+                fig.legend(handles, labels, loc="outside upper center", ncol=3, frameon=False, fontsize=8)
+            fig.suptitle("EEGNet-LoRA: native masks" if native_only else
+                         "Descriptive comparison: common-mask baselines and native-mask LoRA")
+            for ext in ("pdf", "svg", "png"):
+                fig.savefig(out / f"{stem}{suffix}.{ext}", dpi=300, bbox_inches="tight")
+            plt.close(fig)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--source-dir", type=Path, default=HERE / "source_data")
@@ -186,6 +265,7 @@ def main():
     parser.add_argument("--include-lora", action="store_true", help="Also export native-mask LoRA R² comparison")
     parser.add_argument("--lora-root", type=Path)
     parser.add_argument("--lora-ref", default="origin/eegnet-lora")
+    parser.add_argument("--lora-metrics-dir", type=Path, help="Directory containing both recomputed LoRA metric summaries")
     args = parser.parse_args()
     source, out = args.source_dir, args.output_dir
     def read(name):
@@ -201,6 +281,16 @@ def main():
         plot(summary, freq, stem, out)
     if args.include_lora:
         plot_lora_r2(summary, out, args.lora_root, args.lora_ref)
+    metrics_dir = args.lora_metrics_dir
+    if metrics_dir is None and args.include_lora:
+        candidate = (args.lora_root or HERE.parent) / "task4_results"
+        if all((candidate / f"task4_4_metrics_{arm}_summary.csv").is_file()
+               for arm in ("recorded", "amp10")):
+            metrics_dir = candidate
+    if metrics_dir is not None:
+        lora = read_lora_metrics(metrics_dir)
+        plot_lora_metrics(summary, lora, out)
+        plot_lora_metrics(summary, lora, out, native_only=True)
 
 
 if __name__ == "__main__":
