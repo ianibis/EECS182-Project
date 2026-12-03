@@ -135,7 +135,7 @@ def metric_arm_paths(U, arm):
     return replace(U.LOADER_PATHS, export_dir=U.SEMISYNTHETIC_EXPORT_DIR)
 
 
-def run_arm(U, arm, out, tolerance):
+def run_arm(U, arm, out, tolerance, check_k20=False):
     paths = metric_arm_paths(U, arm)
     rank, epochs = L.load_choice(U.TASK4_RESULTS, False)
     draws = U.load_json(U.DRAWS_PATH)
@@ -147,18 +147,20 @@ def run_arm(U, arm, out, tolerance):
     archived = archived.set_index(KEY)
     partial = out / f"task4_4_metrics_{arm}.partial.csv"
     output = out / f"task4_4_metrics_{arm}.csv"
-    if output.exists():
+    if output.exists() and not check_k20:
         existing = pd.read_csv(output)
         if set(existing[existing.split.eq("query")][KEY].itertuples(index=False, name=None)) != set(archived.index):
             raise ValueError(f"Incomplete existing output: {output}")
         return existing
-    saved = pd.read_csv(partial) if partial.exists() else pd.DataFrame()
+    saved = pd.read_csv(partial) if partial.exists() and not check_k20 else pd.DataFrame()
     done = set()
     if not saved.empty:
         done = set(saved[saved.split.eq("query") & saved.method.eq(L.ENSEMBLE_METHOD)]
                    [["session", "k", "draw"]].itertuples(index=False, name=None))
     for session, entry in sorted(draws["sessions"].items()):
         units = sorted(L.test_units(U, draws, [session], False) - done)
+        if check_k20:
+            units = [unit for unit in units if unit[1] == 20]
         if not units:
             continue
         query = U.load_lfp_split(session, "query", paths)
@@ -191,7 +193,10 @@ def run_arm(U, arm, out, tolerance):
                     prefix = "r2" if split == "query" else "r2_off"
                     delta = max(abs(values["r2_" + a] - ref[prefix + "_" + a])
                                 for a in ("vx", "vy"))
-                    if not np.isfinite(delta) or delta > tolerance:
+                    if check_k20:
+                        print(f"{arm} {session} k={k} draw={draw} seed={seed} {split}: "
+                              f"max component R2 difference={delta:.8g}", flush=True)
+                    if not np.isfinite(delta) or (delta > tolerance and not check_k20):
                         raise RuntimeError(f"{arm} {session} k={k} draw={draw} seed={seed} "
                                            f"{split}: archived R2 mismatch ({delta:.6g}); "
                                            "use original environment or explicitly review tolerance")
@@ -202,6 +207,11 @@ def run_arm(U, arm, out, tolerance):
                                         off_reference=off_reference, n_bins=int(valid.sum()),
                                         archived_r2_max_abs_diff=delta, mask="native", **values))
             frame = pd.DataFrame(results)
+            if check_k20:
+                print(f"Saved-adapter check: max component R2 difference "
+                      f"{frame.archived_r2_max_abs_diff.max():.8g} "
+                      f"(tolerance {tolerance:g}); no output files written", flush=True)
+                return frame
             frame.to_csv(partial, mode="a", header=not partial.exists(), index=False)
             print(f"{arm}: {session} k={k} draw={draw}", flush=True)
     table = pd.read_csv(partial)
@@ -222,6 +232,8 @@ def main():
                         help="External data root (defaults to TASK3_DATA_ROOT when set)")
     parser.add_argument("--amp10-dir", type=Path, help="Override 10x H5 export directory")
     parser.add_argument("--r2-tolerance", type=float, default=1e-3)
+    parser.add_argument("--check-k20", action="store_true",
+                        help="Check saved adapters for the first session only; write no results")
     args = parser.parse_args()
     U = L.load_utils()
     configure_data_paths(U, args.data_root, args.amp10_dir)
@@ -229,7 +241,9 @@ def main():
     out.mkdir(parents=True, exist_ok=True)
     arms = tuple(L.ARMS) if args.arm == "both" else (args.arm,)
     for arm in arms:
-        table = run_arm(U, arm, out, args.r2_tolerance)
+        table = run_arm(U, arm, out, args.r2_tolerance, args.check_k20)
+        if args.check_k20:
+            continue
         summarize(table).to_csv(out / f"task4_4_metrics_{arm}_summary.csv", index=False)
 
 
