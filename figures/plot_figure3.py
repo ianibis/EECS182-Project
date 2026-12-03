@@ -108,14 +108,17 @@ def set_metric_axis(ax, points, metric):
         limits = transform.transform(np.array([lo, hi]))
         span = max(limits[1] - limits[0], .05)
         limits += np.array([-.07, .07]) * span
-        ax.set_ylim(*transform.inverted().transform(limits))
+        lower = transform.inverted().transform(limits)[0]
+        upper = min(1., hi + .08 * max(hi, .25))
+        ax.set_ylim(lower, upper)
+        limits = transform.transform(np.array([lower, upper]))
         candidates = [0., -.1, .1, -.2, .2, -.3, .3, -.4, .4, -.5, .5]
         for exponent in range(0, 8):
             candidates.extend([-m * 10.**exponent for m in (1, 2, 5)])
             candidates.extend([m * 10.**exponent for m in (1, 2, 5)])
         # Include representative extremes first, then zero, then other ticks.
         visible = [v for v in set(candidates) if ax.get_ylim()[0] <= v <= ax.get_ylim()[1]]
-        ordered = [min(visible), max(visible), 0.] + sorted(visible, key=lambda x: (abs(x), x))
+        ordered = [0., min(visible), max(visible)] + sorted(visible, key=lambda x: (abs(x), x))
         ticks, positions = [], []
         for v in ordered:
             if v not in visible:
@@ -133,6 +136,8 @@ def set_metric_axis(ax, points, metric):
         bottom, top = lo-.08*span, hi+.08*span
         if metric == "pearson_r":
             bottom, top = max(-1., bottom), min(1., top)
+        elif metric == "r2":
+            top = min(1., top)
         elif metric == "rmse_cm_s":
             bottom = max(0., bottom)
         ax.set_ylim(bottom, top)
