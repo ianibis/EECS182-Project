@@ -25,7 +25,8 @@ FIELDS = [f"{m}_{axis}" for m in METRICS for axis in ("vx","vy","mean")]
 KEY = ["session","off_reference","am_freq_hz","query_data","query_trial_ids","k","repeat",
        "context_source","context_session","context_data","context_trial_ids"]
 BOOT_SEED, BOOT_REPS = 18203, 10000
-POTENTIAL = ("gru_archived", "mlp_off", "transformer_final", "labels_only", "ridge_task5_refit")
+POTENTIAL = ("gru_archived", "mlp_off", "transformer_final", "labels_only", "ridge_task5_refit",
+             "eegnet", "eegnet_synthetic_frequencies")
 # Color is supported by distinct marker shapes and patterns for grayscale.
 STYLE = {
     "gru_archived": ("GRU ensemble", "#0072B2", "^", "-"),
@@ -33,6 +34,8 @@ STYLE = {
     "transformer_final": ("Final Transformer ensemble", "#009E73", "o", "-"),
     "labels_only": ("Labels-only", "#464646", None, (0,(3,2.1))),
     "ridge_task5_refit": ("Ridge (within ON)", "#7A5195", "D", (0,(4.8,1.4,1,1.4))),
+    "eegnet": ("EEGNet OFF", "#785EF0", "v", "None"),
+    "eegnet_synthetic_frequencies": ("EEGNet + sine", "#648FFF", "X", "None"),
     "eegnet_lora_ensemble": ("EEGNet + LoRA (separate masks)", "#CC79A7", "P", "--"),
 }
 
@@ -53,6 +56,10 @@ def configure_fonts():
 
 def summarize(data):
     groups=["model","aggregation","query_data","k","context_source","session","off_reference","am_freq_hz"]
+    data = data.copy()
+    if not data["mask"].eq("common").all():
+        raise ValueError("Figure 3 source includes non-common masks; inspect before combining")
+    data["context_source"] = data["context_source"].fillna("none")
     per_session=data.groupby(groups)[FIELDS].mean()
     per_session["n_draws"]=data.groupby(groups).size()
     per_session=per_session.reset_index()
@@ -88,7 +95,7 @@ def marker_line(model, label=False):
 def plot(summary,frequency,stem,out):
     models=[model for model in POTENTIAL if model in set(summary.model)]
     subset=summary[summary.frequency_hz.eq(frequency)]
-    fig=plt.figure(figsize=(5.5,3.87),facecolor="white")
+    fig=plt.figure(figsize=(5.5,4.15 if len(models)>6 else 3.87),facecolor="white")
     fig.legend(handles=[marker_line(model,label=True) for model in models],
                loc="upper center",bbox_to_anchor=(.513,.982),ncol=3,frameon=False,
                borderaxespad=0,labelspacing=.39,fontsize=8.0,handlelength=1.7,
@@ -133,7 +140,7 @@ def plot(summary,frequency,stem,out):
     fig.text(.525,.040,r"Number of labeled calibration trials, $k$",ha="center",fontsize=9)
     fig.canvas.draw()
     b=fig.get_tightbbox(fig.canvas.get_renderer())
-    assert -0.01<=b.x0<b.x1<=5.51 and -.01<=b.y0<b.y1<=3.88,b
+    assert -0.01<=b.x0<b.x1<=5.51 and -.01<=b.y0<b.y1<=fig.get_figheight()+.01,b
     for extension in ("pdf","svg","png"):
         metadata=({"CreationDate":None,"ModDate":None} if extension=="pdf" else
                   {"Date":None} if extension=="svg" else None)
@@ -145,7 +152,7 @@ def plot_lora_r2(summary, out, lora_root=None, lora_ref="origin/eegnet-lora"):
     """Separate comparison: existing common-mask R² and native LoRA R².
     
     Do not add LoRA to Pearson/RMSE panels or the common-mask data table.
-    LoRA score CSVs have neither metric nor trial-level prediction arrays.
+    This legacy panel uses the original archived R² summary.
     """
     from plot_supplementary import read_lora
     fig, axes = plt.subplots(1, 2, figsize=(7.5, 3.3), layout="constrained")
@@ -160,14 +167,14 @@ def plot_lora_r2(summary, out, lora_root=None, lora_ref="origin/eegnet-lora"):
             if g.k.duplicated().any():
                 raise ValueError(f"Ambiguous Figure 3 rows for {model}; resolve aggregation/context first")
             label, color, marker, ls = STYLE[model]
-            ax.errorbar(g.k, g.value, yerr=[g.value-g.ci_low, g.ci_high-g.value],
-                        color=color, marker=marker, ls=ls, label=label, capsize=2)
+            ax.plot(g.k, g.value, color=color, marker=marker, ls=ls, label=label)
+            ax.vlines(g.k, g.ci_low, g.ci_high, color=color, lw=.8)
         path = f"task4_results/task4_4{suffix}_summary.csv"
         g = pd.read_csv(io.StringIO(read_lora(path, lora_root, lora_ref)))
         g = g[g.method.eq("eegnet_lora_ensemble")].sort_values("k")
         label, color, marker, ls = STYLE["eegnet_lora_ensemble"]
-        ax.errorbar(g.k, g.r2, yerr=[g.r2-g.ci_low, g.ci_high-g.r2],
-                    color=color, marker=marker, ls=ls, label=label, capsize=2)
+        ax.plot(g.k, g.r2, color=color, marker=marker, ls=ls, label=label)
+        ax.vlines(g.k, g.ci_low, g.ci_high, color=color, lw=.8)
         ax.set_yscale("symlog", linthresh=.15)
         ax.axhline(0, color="gray", lw=.7, ls=":")
         ax.set(title=title, xlabel="Calibration trials, k", ylabel=r"$R^2$")
@@ -252,8 +259,11 @@ def plot_lora_metrics(summary, lora, out, native_only=False):
             if handles:
                 fig.legend(handles, labels, loc="lower center", bbox_to_anchor=(.5, -.08),
                            ncol=3, frameon=False, fontsize=8)
-            fig.suptitle("EEGNet-LoRA: native masks" if native_only else
-                         "Descriptive comparison: common-mask baselines and native-mask LoRA")
+            title = ("EEGNet-LoRA: native masks" if native_only else
+                     "Descriptive comparison: common-mask baselines and native-mask LoRA")
+            if "pearson_r" in metrics and new.loc[new.metric.eq("pearson_r_mean"), "value"].isna().any():
+                title += "\nMissing LoRA Pearson r values are not interpolated"
+            fig.suptitle(title)
             for ext in ("pdf", "svg", "png"):
                 fig.savefig(out / f"{stem}{suffix}.{ext}", dpi=300, bbox_inches="tight")
             plt.close(fig)
