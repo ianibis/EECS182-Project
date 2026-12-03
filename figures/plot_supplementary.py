@@ -384,6 +384,66 @@ def saved_r2_comparison(out, lora_scores=None):
     save(fig, out, "saved_r2_comparison")
 
 
+def full_metric_figures(out, metrics_dir, source_dir):
+    from plot_figure3 import read_lora_metrics, plot_lora_metrics, summarize as summarize_models
+    from plot_figure5 import summarize as summarize_transformers
+
+    lora = read_lora_metrics(metrics_dir)
+    plot_lora_metrics(pd.DataFrame(), lora, out, native_only=True)
+    matched = source_dir / "matched_per_draw.csv"
+    if matched.is_file():
+        _, summary = summarize_models(pd.read_csv(matched, float_precision="round_trip"))
+        plot_lora_metrics(summary, lora, out)
+    else:
+        print(f"Skipped all-model r/RMSE comparison: missing {matched}")
+
+    ablation = source_dir / "figure5_curve_per_seed.csv"
+    if not ablation.is_file():
+        print(f"Skipped full accuracy/parameter comparison: missing {ablation}")
+        return
+    _, transformer, _ = summarize_transformers(pd.read_csv(ablation, float_precision="round_trip"))
+    parameter_table = pd.read_csv(out / "parameter_counts.csv").set_index("model")
+    labels = {"original": "Original Transformer", "calibrated": "Transformer + ridge",
+              "final": "Transformer + ridge + jitter"}
+    rows = []
+    for arm, variant in (("recorded", "recorded_on"), ("amp10", "parrm_amp10")):
+        t = transformer[transformer.query_data.eq(variant) & transformer.k.eq(20) &
+                        transformer.metric.isin(["r2_mean", "pearson_r_mean", "rmse_cm_s_mean"])]
+        for row in t.itertuples():
+            label = labels[row.series]
+            rows.append(dict(arm=arm, model=label, metric=row.metric,
+                             value=row.value, ci_low=row.ci_low, ci_high=row.ci_high,
+                             parameters=parameter_table.loc[label, "total_parameters"], mask="common"))
+        d = lora[lora.arm.eq(arm) & lora.method.eq("eegnet_lora") & lora.split.eq("query") &
+                 lora.frequency_hz.eq("pooled") & lora.k.eq(20) &
+                 lora.metric.isin(["r2_mean", "pearson_r_mean", "rmse_cm_s_mean"])]
+        for row in d.itertuples():
+            label = "EEGNet LoRA rank 8 (unmerged)"
+            rows.append(dict(arm=arm, model=label, metric=row.metric,
+                             value=row.value, ci_low=row.ci_low, ci_high=row.ci_high,
+                             parameters=parameter_table.loc[label, "total_parameters"], mask="native"))
+    data = pd.DataFrame(rows)
+    data.to_csv(out / "accuracy_vs_parameters_metrics_source.csv", index=False)
+    metrics = {"r2_mean": "R²", "pearson_r_mean": "Pearson r", "rmse_cm_s_mean": "RMSE (cm/s)"}
+    fig, axes = plt.subplots(2, 3, figsize=(11, 5.3), layout="constrained")
+    for i, arm in enumerate(("recorded", "amp10")):
+        for j, (metric, ylabel) in enumerate(metrics.items()):
+            ax = axes[i,j]
+            d = data[data.arm.eq(arm) & data.metric.eq(metric)]
+            for index, row in enumerate(d.itertuples()):
+                marker = "D" if row.mask == "native" else ("o", "s", "^")[index % 3]
+                color = "#a45d43" if row.mask == "native" else TRANSFORMERS[row.model][1]
+                ax.scatter(row.parameters, row.value, marker=marker, color=color, label=row.model)
+                ax.vlines(row.parameters, row.ci_low, row.ci_high, color=color, lw=.9)
+            ax.set_xscale("log")
+            ax.set(title="Recorded stimulation" if arm == "recorded" else "10× artifact",
+                   xlabel="Parameters per model", ylabel=ylabel)
+            ax.grid(axis="y", alpha=.2)
+    axes[0,0].legend(frameon=False, fontsize=7)
+    fig.suptitle("Accuracy–size, k=20, mean individual scores; common vs native masks")
+    save(fig, out, "accuracy_vs_parameters_metrics")
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--output-dir", type=Path, default=ROOT/"figures"/"supplementary")
@@ -391,6 +451,8 @@ def main():
     parser.add_argument("--lora-ref", default="origin/eegnet-lora")
     parser.add_argument("--skip-lora", action="store_true")
     parser.add_argument("--extra-history", type=Path)
+    parser.add_argument("--lora-metrics-dir", type=Path)
+    parser.add_argument("--source-dir", type=Path, default=ROOT/"figures"/"source_data")
     args = parser.parse_args()
     out = args.output_dir
     out.mkdir(parents=True, exist_ok=True)
@@ -399,6 +461,14 @@ def main():
     lora = None if args.skip_lora else lora_figures(out, args.lora_root, args.lora_ref)
     cost_figures(out, times, lora)
     saved_r2_comparison(out, lora)
+    metrics_dir = args.lora_metrics_dir
+    if metrics_dir is None and not args.skip_lora:
+        candidate = (args.lora_root or ROOT) / "task4_results"
+        if all((candidate / f"task4_4_metrics_{arm}_summary.csv").is_file()
+               for arm in ("recorded", "amp10")):
+            metrics_dir = candidate
+    if metrics_dir is not None and not args.skip_lora:
+        full_metric_figures(out, metrics_dir, args.source_dir)
 
 
 if __name__ == "__main__":
