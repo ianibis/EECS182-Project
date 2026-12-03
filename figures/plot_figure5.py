@@ -146,6 +146,27 @@ def render(summary, out):
     plt.close(fig)
 
 
+def render_metric_panels(summary, out):
+    """Export the existing Transformer ablation metrics as standalone poster plots."""
+    for metric, label in METRICS.items():
+        fig, axes = plt.subplots(1, 2, figsize=(7.5, 3.1), layout="constrained", sharey=True)
+        for ax, (variant, row_label) in zip(axes, zip(VARIANT, ("Recorded stimulation", "10× artifact"))):
+            data = summary[summary.query_data.eq(variant) & summary.metric.eq(metric+"_mean")]
+            for model in MODELS:
+                name, color, marker, ls = STYLE[model]
+                g = data[data.series.eq(model)].set_index("k").reindex(KS)
+                ax.plot(g.index, g.value, color=color, marker=marker, linestyle=ls, label=name)
+                ax.vlines(g.index, g.ci_low, g.ci_high, color=color, lw=.8)
+            if metric in ("r2", "pearson_r"):
+                ax.axhline(0, color="gray", ls=":", lw=.7)
+            ax.set(title=row_label, xlabel="Calibration trials, k", ylabel=label, xticks=KS)
+            ax.grid(axis="y", alpha=.2)
+        axes[0].legend(frameon=False, fontsize=8)
+        for ext in ("pdf","svg","png"):
+            fig.savefig(out/f"figure5_{metric}.{ext}", dpi=300, bbox_inches="tight")
+        plt.close(fig)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--source-dir", type=Path, default=HERE / "source_data")
@@ -161,6 +182,7 @@ def main():
     scores = read("figure5_curve_per_seed.csv")
     _, summary, _ = summarize(scores)
     render(summary, out)
+    render_metric_panels(summary, out)
 
 
 if __name__ == "__main__":

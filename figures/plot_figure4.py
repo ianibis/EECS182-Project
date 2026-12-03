@@ -142,6 +142,29 @@ def render(out,trace,summary):
         fig.savefig(out/f"figure4.{ext}",dpi=600,metadata=meta,facecolor="white")
 
 
+def render_metric_panels(out, summary):
+    """Export standalone control panels for the poster, without changing Figure 4."""
+    for metric, label in METRICS.items():
+        data = summary[summary.metric.eq(metric+"_mean")]
+        fig, ax = plt.subplots(figsize=(5.5, 3.1), layout="constrained")
+        for i, condition in enumerate(INPUTS):
+            for j, control in enumerate(CONTROLS):
+                g = data[data.query_data.eq(condition) & data.control.eq(control) &
+                         data.estimate_type.eq("condition")].iloc[0]
+                name, color, marker = STYLE[control]
+                x = i+(j-1.5)*.19
+                ax.vlines(x, g.ci_low, g.ci_high, color=color, lw=1.2)
+                ax.plot(x, g.value, marker=marker, color=color, ls="none",
+                        label=name if i == 0 else None)
+        ax.set(xticks=[0,1], xticklabels=["Recorded", "10× artifact"], ylabel=label,
+               title="Frozen Transformer neural-input controls")
+        ax.grid(axis="y", alpha=.2)
+        ax.legend(frameon=False, ncol=2, fontsize=8)
+        for ext in ("pdf","svg","png"):
+            fig.savefig(out/f"figure4_controls_{metric}.{ext}", dpi=300, bbox_inches="tight")
+        plt.close(fig)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--source-dir", type=Path, default=HERE / "source_data")
@@ -159,6 +182,7 @@ def main():
     summary = aggregate(controls, CONTROLS, FIELDS)
     configure_fonts()
     render(out, trace, summary)
+    render_metric_panels(out, summary)
 
 
 if __name__ == "__main__":
