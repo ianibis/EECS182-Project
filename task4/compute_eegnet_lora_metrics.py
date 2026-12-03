@@ -5,6 +5,8 @@ adapters; k=2,5,10 adapters were not saved and must be reproduced.
 Outputs native-mask metrics separately from matched/common-mask results.
 """
 import argparse
+import os
+from dataclasses import replace
 from pathlib import Path
 
 import numpy as np
@@ -87,8 +89,54 @@ def summarize(table):
     return pd.DataFrame(rows)
 
 
+def configure_data_paths(U, root, amp10_dir=None):
+    """Use external recordings without modifying shared Task 4 or Task 3 code."""
+    if root is not None:
+        root = Path(root).expanduser().resolve()
+        candidates = [
+            root,
+            root / "data",
+        ]
+        base = next((p for p in candidates if (p / "export_outputs/h5_export_outputs").is_dir()), None)
+        if base is not None:
+            export_dir = base / "export_outputs/h5_export_outputs"
+            trial_dir = base / "export_outputs/trials"
+            kin_dir = base / "kinematics_v3/bins50ms"
+        else:
+            base = next((p for p in candidates if (p / "exports/export_h5_LFPs").is_dir()), None)
+            if base is None:
+                raise FileNotFoundError(f"No recorded export directory under {root}")
+            export_dir = base / "exports/export_h5_LFPs"
+            trial_dir = base / "exports/export_trials"
+            kin_dir = base / "kinematics_bins50ms/bins50ms"
+        for p in (export_dir, trial_dir, kin_dir):
+            if not p.is_dir():
+                raise FileNotFoundError(f"Required data directory missing: {p}")
+        U.LOADER_PATHS = U.lab_loader.Paths(root=str(base), export_dir=str(export_dir),
+                                             trial_dir=str(trial_dir), kin_dir=str(kin_dir))
+        if amp10_dir is None:
+            options = [p / suffix for p in (base, root)
+                       for suffix in ("semisynthetic/parrm_amp10/h5_export_outputs",
+                                      "semi_synthetic/parrm_amp10/h5_export_outputs")]
+            amp10_dir = next((p for p in options if p.is_dir()), options[0])
+    if amp10_dir is not None:
+        U.SEMISYNTHETIC_EXPORT_DIR = str(Path(amp10_dir).expanduser().resolve())
+    print(f"Recorded H5: {U.LOADER_PATHS.export_dir}", flush=True)
+    print(f"Trials: {U.LOADER_PATHS.trial_dir}", flush=True)
+    print(f"Kinematics: {U.LOADER_PATHS.kin_dir}", flush=True)
+    print(f"10x H5: {U.SEMISYNTHETIC_EXPORT_DIR}", flush=True)
+
+
+def metric_arm_paths(U, arm):
+    if arm == "recorded":
+        return U.LOADER_PATHS
+    if not Path(U.SEMISYNTHETIC_EXPORT_DIR).is_dir():
+        raise FileNotFoundError(f"No 10x recordings at {U.SEMISYNTHETIC_EXPORT_DIR}")
+    return replace(U.LOADER_PATHS, export_dir=U.SEMISYNTHETIC_EXPORT_DIR)
+
+
 def run_arm(U, arm, out, tolerance):
-    paths = L.arm_paths(U, arm)
+    paths = metric_arm_paths(U, arm)
     rank, epochs = L.load_choice(U.TASK4_RESULTS, False)
     draws = U.load_json(U.DRAWS_PATH)
     settings = L.base_settings(U)
@@ -170,9 +218,13 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--arm", choices=("both", "recorded", "amp10"), default="both")
     parser.add_argument("--output-dir", type=Path)
+    parser.add_argument("--data-root", type=Path, default=os.environ.get("TASK3_DATA_ROOT"),
+                        help="External data root (defaults to TASK3_DATA_ROOT when set)")
+    parser.add_argument("--amp10-dir", type=Path, help="Override 10x H5 export directory")
     parser.add_argument("--r2-tolerance", type=float, default=1e-3)
     args = parser.parse_args()
     U = L.load_utils()
+    configure_data_paths(U, args.data_root, args.amp10_dir)
     out = args.output_dir or Path(U.TASK4_RESULTS)
     out.mkdir(parents=True, exist_ok=True)
     arms = tuple(L.ARMS) if args.arm == "both" else (args.arm,)
