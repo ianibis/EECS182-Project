@@ -250,7 +250,8 @@ def plot_lora_metrics(summary, lora, out, native_only=False):
                     ax.grid(axis="y", alpha=.2)
             handles, labels = axes[0,0].get_legend_handles_labels()
             if handles:
-                fig.legend(handles, labels, loc="outside upper center", ncol=3, frameon=False, fontsize=8)
+                fig.legend(handles, labels, loc="lower center", bbox_to_anchor=(.5, -.08),
+                           ncol=3, frameon=False, fontsize=8)
             fig.suptitle("EEGNet-LoRA: native masks" if native_only else
                          "Descriptive comparison: common-mask baselines and native-mask LoRA")
             for ext in ("pdf", "svg", "png"):
