@@ -85,3 +85,36 @@ agreement check, not a time benchmark. Parameter counts describe model size,
 not FLOPs or runtime; a five-seed unmerged ensemble requires five models.
 LoRA's adapter count is analytic for the committed rank and target layers,
 and can be verified using the training script's own verify command.
+
+## Complete EEGNet-LoRA metrics and poster panels
+
+In an EEGNet-LoRA checkout with the original Box data and saved checkpoints:
+```bash
+python task4/compute_eegnet_lora_metrics.py
+```
+The script lives on the eegnet-lora branch. It reproduces the unsaved k=2,5,10
+adaptations, uses the k=20 saved adapters and k=0 base checkpoints, and checks
+each recomputed component R² against the original result CSV. It writes
+task4_4_metrics_{recorded,amp10}.csv and the corresponding _summary.csv files
+under task4_results (or --output-dir). Native query and OFF-control masks are
+not assumed to equal the common masks. The summary averages draws/seeds within
+sessions, then uses a 10,000-replicate OFF-reference cluster bootstrap.
+
+In the poster-figure-updates checkout, with the original private source tables:
+```bash
+python figures/plot_figure3.py --source-dir /path/to/source_data --include-lora --lora-metrics-dir /path/to/LoRA/task4_results
+python figures/plot_figure4.py --source-dir /path/to/source_data
+python figures/plot_figure5.py --source-dir /path/to/source_data
+python figures/plot_supplementary.py --source-dir /path/to/source_data --lora-metrics-dir /path/to/LoRA/task4_results
+```
+All previous figure names remain available. New outputs:
+- figure3_with_lora_metrics and figure3_eegnet_lora_metrics: three metric panels,
+  separately for pooled, 3 Hz and 20 Hz, with standalone metric versions.
+- figure4_controls_{r2,pearson_r,rmse_cm_s}: standalone Transformer controls.
+- figure5_{r2,pearson_r,rmse_cm_s}: standalone Transformer ablation panels.
+- accuracy_vs_parameters_metrics: mean individual scores at k=20 for the
+  Transformer variants and EEGNet-LoRA, separately labeled native/common masks.
+
+The original Figure 4 control and Figure 5 ablation comparisons remain
+Transformer-specific; LoRA does not implement those controls. No fabricated
+metric values, common-mask claims or computational timing estimates are added.
