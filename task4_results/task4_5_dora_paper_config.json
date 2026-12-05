@@ -1,0 +1,21 @@
+{
+ "method": "eegnet_dora_paper",
+ "setting": "paper",
+ "use_dora": true,
+ "rank": 4,
+ "epochs": 50,
+ "lora_alpha": 8,
+ "lora_dropout": 0.0,
+ "learning_rate": 0.0005,
+ "lora_learning_rate": 0.001,
+ "lora_rank": 8,
+ "seeds": [
+  0,
+  1,
+  2,
+  3,
+  4
+ ],
+ "targets": "ungrouped Conv2d (temporal, pointwise, classifier)",
+ "source": "DoRA authors' advice applied to the task 4.4 configuration: half the LoRA rank and a lower learning rate (5e-4 is this project's reading of 'slightly lower'; the paper gives no value); LoRA's epochs; no DoRA-specific selection"
+}
