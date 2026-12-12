@@ -19,6 +19,7 @@ import torch
 
 import task5_config as cfg
 import task3_common as C
+import task5_data as data
 
 
 class TemplateLibrary:
@@ -28,7 +29,8 @@ class TemplateLibrary:
         manifest = C.manifest()
         names = [s for s in C.sessions('train', 'stim')
                  if s not in cfg.POOR_TEMPLATES and int(manifest.loc[s, 'test_eligible']) == 1]
-        keep_ids = C.L.load_session(names[0], C.PATHS, with_lfp=False, manifest=C.loader_manifest()).channels
+        any_session = data.available_sessions()[0]      # the 35 fixed channels are the same in all 70 sessions
+        keep_ids = C.L.load_session(any_session, C.PATHS, with_lfp=False, manifest=C.loader_manifest()).channels
 
         templates, frequencies = [], []
         with h5py.File(f'{C.PATHS.parrm_dir}/template_library.h5', 'r') as file:

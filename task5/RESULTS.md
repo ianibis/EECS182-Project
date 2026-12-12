@@ -351,6 +351,8 @@ Paired differences at k = 20, one jitter model unless stated, with 95% intervals
 
 ## 10. Reproduce
 
+These steps need the full dataset. For the six sessions in this repository, see [README.md](README.md).
+
 Run from the repository root, using one GPU. Each step skips or overwrites only its own outputs.
 
 ```bash
@@ -390,4 +392,5 @@ python task5/task5_diversity.py --score test --analyze test
 
 Result tables and figures are in `task5_results/`. All checkpoints are in `data/task5_runs/` and the first model's
 per-trial predictions are in `data/task5_predictions/`; both are committed, each with a README. The trial cache
-(`data/task5_cache/`, 1.9 GB) is not committed; `python task5/task5_data.py` rebuilds it from the shared data. `task5_results/frozen_before_test.sha256` records the code, settings and checkpoints used for the test run.
+(`data/task5_cache/`, 1.9 GB) is not committed; `python task5/task5_data.py` rebuilds it from the shared data. `task5_results/frozen_before_test.sha256` records the code, settings and checkpoints used for the test run. The
+hashes match commit `ddf82a2`. Some scripts changed afterwards so that they also run on the repository's data.

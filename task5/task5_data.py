@@ -9,10 +9,15 @@ Each cached session holds, for its included trials:
     trial     (trials,)           trial numbers, used to look up splits.json
 
 Run once from the repository root:  python task5/task5_data.py
+
+It builds every session whose recording is present: all 70 with the full dataset, or the six that are
+committed to this repository. See task5/README.md.
 """
 
+import glob
 import os
 from concurrent.futures import ProcessPoolExecutor
+from functools import lru_cache
 
 import numpy as np
 
@@ -21,6 +26,38 @@ import task3_common as C
 
 L = C.L
 
+
+# ------------------------------------------------------------------------------- which recordings are present
+
+@lru_cache(maxsize=None)
+def available_sessions():
+    """The sessions, out of all 70, whose recording is in the data folder."""
+    return tuple(s for s in C.manifest().session if os.path.exists(os.path.join(C.PATHS.export_dir, f'{s}.h5')))
+
+
+def has_all_sessions():
+    return len(available_sessions()) == len(C.manifest())
+
+
+def new_results_dir():
+    """Where to write new tables. Without all 70 sessions, the committed results are left alone."""
+    return cfg.RESULTS_DIR if has_all_sessions() else cfg.PARTIAL_DIR
+
+
+def new_runs_dir():
+    """Where to save new checkpoints. Without all 70 sessions, the committed checkpoints are left alone."""
+    return cfg.RUNS_DIR if has_all_sessions() else os.path.join(cfg.PARTIAL_DIR, 'runs')
+
+
+def check_git_lfs_files():
+    """The PARRM files are stored with Git LFS. Without it, a clone holds small text pointers instead."""
+    for path in glob.glob(os.path.join(C.PATHS.parrm_dir, '*.h5')):
+        with open(path, 'rb') as file:
+            if file.read(40).startswith(b'version https://git-lfs'):
+                raise SystemExit(f'{path} is a Git LFS pointer, not data. Run: git lfs install && git lfs pull')
+
+
+# ------------------------------------------------------------------------------- trial arrays
 
 def cut_windows(signal, times, fs, first_bins):
     """Cut (trials, channels, N_SAMPLES) from a continuous (channels, time) signal."""
@@ -78,15 +115,34 @@ def part_mask(session, trials, part):
     return np.isin(trials, wanted)
 
 
-def usable_sessions(split, condition=None):
-    """Sessions of a split that have velocity in cm/s (this drops July 11)."""
-    return [s for s in C.sessions(split, condition) if C.has_cm_velocity(s)]
+def usable_sessions(split, condition=None, allow_missing=False):
+    """Sessions of a split that have velocity in cm/s (this drops July 11).
+
+    The reported results need every one of them, so missing recordings are an error. A script that also makes
+    sense on fewer sessions passes allow_missing=True, and then gets the ones that are present.
+    """
+    names = [s for s in C.sessions(split, condition) if C.has_cm_velocity(s)]
+    present = [s for s in names if s in available_sessions()]
+    if len(present) < len(names) and not (allow_missing and present):
+        kind = f'{split} {condition}' if condition else split
+        raise FileNotFoundError(
+            f'This step needs all {len(names)} "{kind}" sessions, but {C.PATHS.export_dir} has {len(present)}. '
+            'Set TASK3_DATA_ROOT to the full dataset, or see task5/README.md for what runs on the six sessions '
+            'in this repository.')
+    return present
 
 
-if __name__ == '__main__':
+def build_cache():
+    """Build the trial arrays of every session that is present. Finished sessions are skipped."""
+    check_git_lfs_files()
     os.makedirs(cfg.CACHE_DIR, exist_ok=True)
-    names = list(C.manifest().session)
+    names = available_sessions()
+    print(f'{len(names)} of {len(C.manifest())} sessions found in {C.PATHS.export_dir}', flush=True)
     with ProcessPoolExecutor(max_workers=8) as pool:
         for index, (name, message) in enumerate(pool.map(build_session, names), 1):
             print(f'{index:2d}/{len(names)} {name}: {message}', flush=True)
+
+
+if __name__ == '__main__':
+    build_cache()
     print('DONE')

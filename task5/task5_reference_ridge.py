@@ -21,6 +21,7 @@ import task3_common as C
 import task5_data as data
 from task5_evaluate import n_draws
 
+N_LAGS = 9      # the reported setting. Task 3's own default later changed to 19.
 LAMBDAS = np.logspace(1, 7, 13)
 VARIANTS = {'recorded': 'export_none', 'amp10': 'parrm_amp10'}
 ADAPT_K = (2, 5, 10, 20)
@@ -34,7 +35,7 @@ def session_features(session, input_name):
     arrays = {}
     for part, rows in (('pool', pool_rows), ('query', C.trial_rows(session, 'query'))):
         X, Y, valid, _ = C.F.trial_arrays(features, rows, kin=C.kinematics(session), align=C.ALIGN,
-                                          pre=C.PRE, post=C.POST, n_lags=C.N_LAGS, kin_cols=C.KIN_COLS)
+                                          pre=C.PRE, post=C.POST, n_lags=N_LAGS, kin_cols=C.KIN_COLS)
         arrays[part] = (X, Y, valid, rows.trial.to_numpy())
     return arrays
 
