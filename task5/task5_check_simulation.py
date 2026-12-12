@@ -77,6 +77,7 @@ def simulated_artifacts(library, config, is_3hz, n_trials=240):
 
 
 def main():
+    data.usable_sessions('train', 'stim')   # stops here, with the reason, if recordings are missing
     style.apply_style()
     library = TemplateLibrary('cpu')
     base = replace(cfg.ShiftConfig(), amplitude_min=1.0, amplitude_max=1.0, use_dropout=False)

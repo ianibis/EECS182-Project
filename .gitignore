@@ -46,3 +46,7 @@ task4_2_run/
 # Local-only dataset notes, superseded by docs/ (also local).
 /Notes.md
 /EECS182_file_map_261117.md
+
+# Task 5: the trial cache, and output made without the full dataset
+/data/task5_cache/
+/data/task5_partial/

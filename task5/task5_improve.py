@@ -209,10 +209,10 @@ def jitter_episode(episode, max_bins, generator):
 def train_setting(setting, seed, iterations=FINAL_ITERATIONS, name=None, device='cuda'):
     """The same training as the calibrated decoder, with this setting's model and jitter."""
     name = name or run_name(setting, seed)
-    run_dir = os.path.join(cfg.RUNS_DIR, name)
-    if os.path.exists(os.path.join(run_dir, 'summary.json')):
+    if os.path.exists(os.path.join(cfg.RUNS_DIR, name, 'summary.json')):
         print(f'{name}: already finished', flush=True)
         return
+    run_dir = os.path.join(data.new_runs_dir(), name)
     os.makedirs(run_dir, exist_ok=True)
     with open(os.path.join(cfg.RESULTS_DIR, 'chosen_setting.json')) as file:
         chosen = json.load(file)

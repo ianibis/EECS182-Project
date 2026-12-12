@@ -5,6 +5,7 @@ Examples, from the repository root (always on GPU 1):
     CUDA_VISIBLE_DEVICES=1 python task5/task5_train.py --name pilot --iterations 1000
 
 Model selection uses only the validation days. The test days are never read here.
+With only the repository's six sessions this still runs, as a check of the code: see task5/README.md.
 """
 
 import argparse
@@ -61,9 +62,9 @@ def overfit_check(device, steps=600):
         optimizer.step()
         losses.append(loss.item())
 
-    os.makedirs(cfg.RESULTS_DIR, exist_ok=True)
+    os.makedirs(data.new_results_dir(), exist_ok=True)
     pd.DataFrame(dict(step=np.arange(steps), loss=losses)).to_csv(
-        os.path.join(cfg.RESULTS_DIR, 'overfit_check.csv'), index=False)
+        os.path.join(data.new_results_dir(), 'overfit_check.csv'), index=False)
     ratio = losses[-1] / losses[0]
     print(f'Overfit check: loss {losses[0]:.4f} -> {losses[-1]:.4f} ({ratio:.1%} of start); '
           f'{"PASS" if ratio < 0.05 else "FAIL"} (needs < 5%)')
@@ -71,8 +72,14 @@ def overfit_check(device, steps=600):
 
 
 def validation_score(model, bank, baseline, draws=3):
-    """Mean R² over validation-day ON sessions, recorded and 10x, at k = 2, 5, 10 and 20."""
-    sessions = data.usable_sessions('val', 'stim')
+    """Mean R² over validation-day ON sessions, recorded and 10x, at k = 2, 5, 10 and 20.
+
+    The repository's data has no validation-day ON session, so there the score uses its validation-day OFF session.
+    """
+    if data.has_all_sessions():
+        sessions = data.usable_sessions('val', 'stim')
+    else:
+        sessions = data.usable_sessions('val', allow_missing=True)
     table = evaluate(model, sessions, ('recorded', 'amp10'), (0, *VALIDATION_K), bank.velocity_scale,
                      baseline, draws=draws)
     adapted = table[table.k > 0]        # k = 0 is logged but does not count toward model selection
@@ -84,7 +91,7 @@ def train(name, train_config, model_config=None, shift_config=None, device='cuda
     """Train one model. With n_shifts (Task 5.7), training sees only that many distinct shifts."""
     model_config = model_config or cfg.ModelConfig()
     shift_config = shift_config or cfg.ShiftConfig()
-    run_dir = os.path.join(cfg.RUNS_DIR, name)
+    run_dir = os.path.join(data.new_runs_dir(), name)
     os.makedirs(run_dir, exist_ok=True)
     set_seed(train_config.seed)
 
@@ -166,9 +173,10 @@ if __name__ == '__main__':
     parser.add_argument('--eval-every', type=int, default=cfg.TrainConfig.eval_every)
     parser.add_argument('--blind', action='store_true', help='train the labels-only control (no brain signal)')
     args = parser.parse_args()
+    device_name = 'cuda' if torch.cuda.is_available() else 'cpu'
 
     if args.overfit:
-        raise SystemExit(0 if overfit_check('cuda') else 1)
+        raise SystemExit(0 if overfit_check(device_name) else 1)
     train(args.name, cfg.TrainConfig(seed=args.seed, iterations=args.iterations, learning_rate=args.lr,
                                      warmup_iterations=args.warmup, eval_every=args.eval_every),
-          model_config=cfg.ModelConfig(blind=args.blind))
+          model_config=cfg.ModelConfig(blind=args.blind), device=device_name)
