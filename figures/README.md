@@ -1,17 +1,19 @@
 # Main paper figures
 
-Place `figure_scripts/` at the root of EECS182-Project (alongside `splits.json`). Run from any working directory. The default output directory is the repository's `figures/` directory.
+The scripts in this folder draw Figures 1 to 5 of the paper from saved tables and two image files. They do not run any model. **The tables and images are not in the repository, so the figures cannot be drawn from a clone.**
+
+With those files in place, run from the repository root. The figures are written to this folder:
 
 ```bash
 python -m pip install numpy pandas matplotlib pillow
-for n in 1 2 3 4 5; do python figure_scripts/plot_figure${n}.py; done
+for n in 1 2 3 4 5; do python figures/plot_figure${n}.py; done
 ```
 
-Figure 1 checks the repository README, splits and final setting. Copy the original raster assets into `figure_scripts/assets/`:
+Figure 1 checks the repository README, splits and final setting. Copy the original raster assets into `figures/assets/`:
 - `brain_setup_cropped.png`
 - `figure1_on_traces_crop.png`
 
-Figures 2–5 use the original analysis-generated source tables, not substitute scores from other experiments. Copy these files from the original figure output directories into `figure_scripts/source_data/` (or specify `--source-dir` separately for each script):
+Figures 2–5 use the original analysis-generated source tables, not substitute scores from other experiments. Copy these files from the original figure output directories into `figures/source_data/` (or specify `--source-dir` separately for each script):
 
 | Figure | Files |
 |---|---|

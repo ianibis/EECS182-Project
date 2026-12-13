@@ -17,6 +17,8 @@ separate test condition. Ridge, XGBoost and the stimulation-monitor control writ
 | `task3/task3_1_xgboost.py` | Optional tree-model comparison |
 | `task3/task3_repo_data.py` | Check of the saved ridge decoder and its refits on this repository's data |
 
+Every script except `task3_repo_data.py --check` needs the full dataset. The repository holds six of the 70 sessions, and the other scripts stop at the first session they cannot find.
+
 The ridge scripts select their own linear hyperparameters and do not use the GRU checkpoint. They use LMP + 7 band powers per channel and default to 19 lags (1 s of history, as in the GRU); earlier results used 9 lags (`--lags 9`). These are **not** the same experiment as the later 19-lag residual ridge result reported in the project notes.
 
 **Traditional pipeline (`task3_2_parrm.py`).** The OFF ridge decoder W0 is refit on k labeled, PARRM-cleaned trials of each stimulation-ON session, minimizing `||Y - XW - b||² + mu ||W - W0||²`. The k trials are the 10 draws per session in `splits.json` (`calibration[session].subsets[k]`, from blocks 1-2). mu is chosen for each k on the validation-day ON sessions, and the refit models are scored on the query trials (blocks 3-5). k = 0 is the OFF decoder on PARRM features. The summary reports the mean R² per condition and k, a 95% bootstrap interval over sessions, and the fraction of the ON-OFF loss recovered. Features of every validation and test session are normalized with its 20 calibration-pool trials (features only, no labels), even when k < 20.

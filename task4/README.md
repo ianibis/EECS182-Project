@@ -1,16 +1,22 @@
 # Task 4
 
-Self-contained directory containing shared utilities, three sub-task notebooks, and local output folders (`checkpoints/`, `training_logs/`, `figures/`); CSVs land in the
+Self-contained directory containing shared utilities, three sub-task notebooks, the LoRA and DoRA scripts, and output folders (`checkpoints/`, `training_logs/`); CSVs land in the
 repository-level `task4_results/`.
 
 ```text
 task4/
-  README.md                    documentation
-  utils.py                     loaders, metrics, training loop, sampler, statistics
-  task4_1_draws.ipynb          4.1 calibration draws
-  task4_2_eegnet.ipynb         4.2 EEGNet decoder; MLP/GRU/EEGNet definitions
-  task4_3_parrm_ridge.ipynb    4.3 PARRM + ridge refit; ridge/kNN definitions
-  task4_repo_data.py           check of the saved EEGNet, LoRA and DoRA models on this repository's data
+  README.md                         documentation
+  utils.py                          loaders, metrics, training loop, sampler, statistics
+  task4_1_draws.ipynb               4.1 calibration draws
+  task4_2_eegnet.ipynb              4.2 EEGNet decoder; MLP/GRU/EEGNet definitions
+  task4_3_parrm_ridge.ipynb         4.3 PARRM + ridge refit; ridge/kNN definitions
+  task4_4_eegnet_lora.py            4.4 LoRA recalibration of the 4.2 EEGNet
+  task4_5_eegnet_dora.py            4.5 DoRA recalibration, with the LoRA configuration
+  compute_eegnet_lora_metrics.py    Pearson r and RMSE of the LoRA runs
+  task4_repo_data.py                check of the saved EEGNet, LoRA and DoRA models on this repository's data
+  checkpoints/                      EEGNet checkpoints (5 seeds, plain and synthetic frequencies), LoRA and DoRA adapters (k = 20)
+  training_logs/                    training curves of EEGNet, LoRA and DoRA
+  MLP/                              the MLP decoder (own README)
 ```
 
 Model classes (`MLPRegressor`, `GRURegressor`, `CausalEEGNet` in 4.2; `RidgeRegressor`, `KNNRegressor` in 4.3) are defined in notebook cells tagged `MODELS:`. `utils.py` executes these cells so downstream scripts (`kaggle/train_task4_2.py`, `kaggle/train_gru.py`, figure scripts) import directly from `utils`.
@@ -40,14 +46,15 @@ On a CPU it takes about 90 seconds, and all 106 scores (424 R² values) match th
 
 `utils.py` looks for the recordings in the same order as Task 5: `TASK3_DATA_ROOT` if it is set (the full dataset, for example the Box folder), then `data/exports/` (a local copy of the full dataset in the older folder layout), then `data/export_outputs/` (the six committed sessions). With the full dataset, the same command checks all 14 test sessions.
 
-## Setup & Execution
+## Setup & Execution on the full dataset
 
-Run from the repository root (`utils.py` resolves paths relative to the root):
+Everything in this section needs the full dataset: the notebooks and the training scripts read every training and test session, and stop at the first one they cannot find. Run from the repository root (`utils.py` resolves paths relative to the root). JupyterLab is not in `requirements.txt`:
 
 ```bash
 python3 -m venv .venv
-.venv/bin/pip install -r requirements.txt
-jupyter lab task4/
+.venv/bin/pip install -r requirements.txt jupyterlab
+export TASK3_DATA_ROOT="/path/to/full/dataset"
+.venv/bin/jupyter lab task4/
 ```
 
 To regenerate the 10x semi-synthetic evaluation HDF5 files:
@@ -61,6 +68,8 @@ To run the GRU sweep and 5-seed ensemble (requires `data/features/export_none/`)
 ```bash
 python kaggle/train_gru.py
 ```
+
+LoRA and DoRA were run on a Colab GPU; the commands are in the docstrings of `task4_4_eegnet_lora.py` and `task4_5_eegnet_dora.py`. Each script has a `check` subcommand that tests its setup before a run.
 
 ## Data Layout & Inputs
 
@@ -92,9 +101,29 @@ python kaggle/train_gru.py
 - Uses `task3/task3_common.py` (`C.ridge_path`, `C.LAMBDAS`, `C.CLIP_Z = ±10`).
 - Selects a single ridge penalty on ON validation sessions and refits on the $k$ calibration trials of each draw for raw and PARRM-cleaned features.
 
+### 4.4 LoRA (`task4_4_eegnet_lora.py`)
+- Adapts the five 4.2 EEGNet checkpoints with Hugging Face PEFT LoRA on the $k$ calibration trials of every draw in `draws.json`, and scores the same fixed 30-trial query as 4.2 and 4.3. Seed $s$ adapts checkpoint $s$; the five adapted models are also averaged into an ensemble.
+- **Adapter:** the three ungrouped convolutions (temporal, separable pointwise, classifier), `lora_alpha = 2 × rank`, $B$ initialized to zero so $k = 0$ is the unadapted EEGNet. All base weights are frozen and BatchNorm stays in evaluation mode. Adam, `LR=1e-3`, full batch, masked MSE.
+- **Selection:** rank $\in \{2, 4, 8\}$ and epochs $\in \{25, 50, 100, 200\}$ are chosen on the 28 training-day ON sessions only (`select`). The choice is rank 8 with 50 epochs (4,464 trainable parameters), saved in `task4_4_lora_choice.json`.
+- **Arms:** `--arm recorded` (default) and `--arm amp10`, where calibration and query trials both come from the 10x recording.
+- Subcommands: `bundle`, `check`, `select`, `test`, `finalize`. Only the $k = 20$ adapters are saved, in `checkpoints/lora/`.
+
+### 4.5 DoRA (`task4_5_eegnet_dora.py`)
+- The same runs with PEFT `LoraConfig(use_dora=True)`, which also trains one magnitude per output filter (26 more parameters). No new selection is made.
+- `--setting matched` (default) keeps the LoRA configuration: rank 8, 50 epochs, `LR=1e-3`. `--setting paper` follows the DoRA authors' advice: half the rank (4) and a lower learning rate (`5e-4`).
+- Subcommands: `bundle`, `check`, `test`, `finalize`. The $k = 20$ adapters are in `checkpoints/dora/`.
+
+`compute_eegnet_lora_metrics.py` adds Pearson r and RMSE to the LoRA results. `--check-k20` compares the saved $k = 20$ adapters of the first session with the saved scores, and `--archived-only` recovers the metrics that need no new adaptation.
+
 ## Key Outputs (`task4_results/`)
 
-- **Draws:** `draws.json`, `task4_1_draws_summary.csv`
-- **EEGNet:** `task4_2_eegnet_off.csv`, `task4_2_seeds.csv`, `task4_2_vs_ridge.csv`, `task4_2_eegnet_amp10.csv`, `task4_2_amp10_summary.csv`, `amp10_noise_variance.csv`, `amp10_noise_summary.csv`
-- **GRU & Ridge:** `gru_sweep.csv`, `task4_gru_final.csv`, `task4_gru_final_seeds.csv`, `task4_3_parrm_ridge.csv`, `task4_3_summary.csv`
-- **Cross-model & Audits:** `decoder_comparison.csv`, `decoder_paired.csv`, `checkpoint_audit.csv`, `artifact_severity.csv`
+Committed:
+
+- **Draws:** `draws.json`
+- **EEGNet:** `eegnet_sweep.csv`, `task4_2_seeds.csv`, `task4_2_eegnet_off.csv`, `task4_2_baseline_off.csv`, `task4_2_vs_ridge.csv`
+- **GRU & Ridge:** `gru_sweep.csv`, `task4_3_parrm_ridge.csv`, `task4_3_summary.csv`
+- **LoRA:** `task4_4_lora_selection.csv`, `task4_4_lora_selection_summary.csv`, `task4_4_lora_choice.json`, `task4_4_eegnet_lora.csv`, `task4_4_summary.csv`, and `task4_4_eegnet_lora_amp10.csv`, `task4_4_amp10_summary.csv` for the 10x arm
+- **DoRA:** `task4_5_eegnet_dora.csv`, `task4_5_summary.csv`, `task4_5_dora_config.json`, and the same names with `_paper` and `_amp10`
+- **MLP:** the `MLP/` folder (own README)
+
+Outputs of earlier runs that are not committed: `task4_1_draws_summary.csv`, `task4_2_eegnet_amp10.csv`, `task4_2_amp10_summary.csv`, `amp10_noise_variance.csv`, `amp10_noise_summary.csv`, `task4_gru_final.csv`, `task4_gru_final_seeds.csv`, `decoder_comparison.csv`, `decoder_paired.csv`, `checkpoint_audit.csv`, `artifact_severity.csv`.
