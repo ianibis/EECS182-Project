@@ -80,14 +80,14 @@ def evaluation_features(session, source, paths, splits, manifest, cache_root=Non
 
 def evaluate(split, device, readout_penalty=None, *, runs=RUNS, checkpoint=None,
              calibration=None, compare_gru=True, output_root=OUTPUT, sample=False,
-             checkpoint_dir=None, archive=None):
+             checkpoint_dir=None, archive=None, selected_sources=None, compare_saved=True):
     manifest, splits = gru.read_project(ROOT)
     paths = gru.paths(ROOT)
     on_sessions, off_sessions = sample_inputs.evaluation_sessions(ROOT, manifest, splits, split,
                                                                  sample=sample)
     if sample:
         sample_inputs.check_inference_inputs(ROOT, manifest, splits, split, on_sessions, off_sessions,
-                                             parrm_high_path, sample=True)
+                                             parrm_high_path, sample=True, selected_sources=selected_sources)
     else:
         check_inputs(manifest, splits, split, on_sessions, off_sessions)
     lr, epochs, choices = calibration or gru.calibration_settings(ROOT)
@@ -140,12 +140,8 @@ def evaluate(split, device, readout_penalty=None, *, runs=RUNS, checkpoint=None,
             adapted[run] = (fit_pool, {key: (candidate, gru.predict(candidate, fit_pool, device))
                                        for key, candidate in methods.items()})
         print(f'{split}: calibrated {len(models)} MLP checkpoint(s) on {off}', flush=True)
-        comparisons = [(off, 'off', 'recorded')]
-        comparisons += [(s, dataset, source) for s in on_sessions
-                        if splits['off_reference'][s] == off
-                        for dataset, source in [('on_1x', 'recorded'), ('on_10x', 'amp10'),
-                                                ('on_parrm', 'parrm')]]
-        for session, dataset, source in comparisons:
+        for session, dataset, source in sample_inputs.query_sources(
+                off, on_sessions, splits['off_reference'], selected_sources):
             if session != off:
                 feat = evaluation_features(session, source, paths, splits, manifest, cache_root)
             query = gru.trial_batch(feat, session, 'query', paths, splits, manifest, common_profile, 19)
@@ -192,7 +188,7 @@ def evaluate(split, device, readout_penalty=None, *, runs=RUNS, checkpoint=None,
         data = compare_with_gru(data, split_name, method_keys, sample=sample)
         metrics += [f'{m}_gru' for m in METRICS] + [f'delta_{m}' for m in METRICS]
         display_metrics += ['r2_gru', 'delta_r2']
-    if not np.isfinite(data[metrics].to_numpy()).all():
+    if compare_saved and not np.isfinite(data[metrics].to_numpy()).all():
         raise ValueError('Nonfinite score')
     grouped = data.groupby(['run', *method_keys, 'dataset', 'condition'], sort=False)
     summary = grouped[metrics].mean().join(
@@ -200,7 +196,7 @@ def evaluate(split, device, readout_penalty=None, *, runs=RUNS, checkpoint=None,
     ).reset_index()
     output = (output_root / 'calibration_ablation' if method_keys else output_root) / split_name
     output.mkdir(parents=True, exist_ok=True)
-    if sample:
+    if sample and compare_saved:
         if archive is None:
             archived_root = OUTPUT / 'off_only' if runs == ('off',) else OUTPUT
             if method_keys:
@@ -212,6 +208,7 @@ def evaluate(split, device, readout_penalty=None, *, runs=RUNS, checkpoint=None,
     data.to_csv(output / 'sessions.csv', index=False)
     summary.to_csv(output / 'aggregate.csv', index=False)
     print(summary[['run', *method_keys, 'dataset', 'condition', *display_metrics]].to_string(index=False))
+    return data
 
 
 def compare_with_gru(data, split_name, method_keys, *, sample=False):

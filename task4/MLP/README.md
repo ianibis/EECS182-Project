@@ -6,6 +6,26 @@ a 64-unit hidden layer and a two-axis velocity-residual readout. The
 training objective retains the speed and direction heads. There are
 76,932 parameters per checkpoint.
 
+## Check archived MLP scores
+
+Run from a sample-only checkout. Set MLP_CHECKPOINT to the trusted original
+OFF checkpoint and run:
+
+    python -B task4/MLP/task4_mlp_repo_data.py --check --checkpoint "$MLP_CHECKPOINT"
+
+The default checks the OFF-trained model on the test split against the
+committed OFF-only scores. Use --split val for OFF validation. To check all
+three checkpoints, use --checkpoint-dir with the archived directory that
+contains off/, on_1x/ and on_10x/. It also looks there for the split's
+sessions.csv. Use --archive to supply a matching score table if needed.
+
+The check prints the location of a new report directory with check.csv,
+summary.txt and the evaluation tables. Use --output to choose a fresh
+directory. Scored-bin counts must match exactly and the absolute R²
+difference must be at most 0.0001. Missing optional 10× and PARRM inputs
+appear as skipped. A missing or invalid expected score exits with status 1.
+At least one comparison must pass.
+
 ## Public sample verification
 
 Run in a sample-only checkout or set TASK3_DATA_ROOT to a separate
