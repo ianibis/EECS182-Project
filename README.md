@@ -72,15 +72,15 @@ Test R², mean over the 14 test sessions with stimulation, 30 query trials each.
 
 The monkey repeats a fixed reach sequence, so the labels-only baseline already reaches 0.146. GRU and MLP results: `task3_results/gru/`, `task4_results/MLP/`.
 
-## Full dataset
-
-Please note that the full dataset is not publicly shareable due to privacy restrictions for sensitive data. We have provided six sessions as a sample to run the code.  
+## Full dataset 
 
 ```bash
 export TASK3_DATA_ROOT=/path/to/full/dataset
 ```
 
 Then follow [task3](task3/task3_README.md), [task4](task4/README.md), [task5](task5/README.md). The 10× semi-synthetic recordings (`recorded + 9 × PARRM artifact`): [semisynthetic/README.md](semisynthetic/README.md). 
+
+Please note that the full dataset is not publicly shareable due to privacy restrictions for sensitive data. We have provided six sessions as a sample to run the code. 
 
 ## Layout
 
