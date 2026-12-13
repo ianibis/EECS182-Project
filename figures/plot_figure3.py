@@ -1,7 +1,6 @@
 #!/usr/bin/env python3
 """Draw the principal EECS182 few-shot comparison from verified saved outputs."""
 import argparse
-import json
 from pathlib import Path
 
 import matplotlib
@@ -12,7 +11,7 @@ matplotlib.use("Agg")
 import matplotlib.pyplot as plt
 from matplotlib import font_manager
 from matplotlib.lines import Line2D
-from matplotlib.ticker import MaxNLocator
+from matplotlib.ticker import MaxNLocator, FixedLocator, FuncFormatter, NullLocator
 
 HERE = Path(__file__).resolve().parent
 
@@ -24,14 +23,17 @@ FIELDS = [f"{m}_{axis}" for m in METRICS for axis in ("vx","vy","mean")]
 KEY = ["session","off_reference","am_freq_hz","query_data","query_trial_ids","k","repeat",
        "context_source","context_session","context_data","context_trial_ids"]
 BOOT_SEED, BOOT_REPS = 18203, 10000
-POTENTIAL = ("gru_archived", "mlp_off", "transformer_final", "labels_only", "ridge_task5_refit")
+POTENTIAL = ("ridge_task5_refit", "gru_archived", "mlp_off", "eegnet",
+             "eegnet_lora_ensemble", "transformer_final", "labels_only")
 # Color is supported by distinct marker shapes and patterns for grayscale.
 STYLE = {
-    "gru_archived": ("GRU ensemble", "#0072B2", "^", "-"),
-    "mlp_off": ("MLP ensemble (OFF)", "#D55E00", "s", (0,(4,1.7))),
-    "transformer_final": ("Final Transformer ensemble", "#009E73", "o", "-"),
+    "gru_archived": ("GRU", "#0072B2", "^", "-"),
+    "mlp_off": ("MLP", "#D55E00", "s", (0,(4,1.7))),
+    "transformer_final": ("Transformer", "#009E73", "o", "-"),
     "labels_only": ("Labels-only", "#464646", None, (0,(3,2.1))),
-    "ridge_task5_refit": ("Ridge (within ON)", "#7A5195", "D", (0,(4.8,1.4,1,1.4))),
+    "ridge_task5_refit": ("Ridge", "#7A5195", "D", (0,(4.8,1.4,1,1.4))),
+    "eegnet": ("EEGNet", "#785EF0", "v", "None"),
+    "eegnet_lora_ensemble": ("EEGNet-LoRA", "#CC79A7", "P", "--"),
 }
 
 
@@ -51,6 +53,10 @@ def configure_fonts():
 
 def summarize(data):
     groups=["model","aggregation","query_data","k","context_source","session","off_reference","am_freq_hz"]
+    data = data[data.model.isin(POTENTIAL)].copy()
+    if not data["mask"].eq("common").all():
+        raise ValueError("Figure 3 source includes non-common masks; inspect before combining")
+    data["context_source"] = data["context_source"].fillna("none")
     per_session=data.groupby(groups)[FIELDS].mean()
     per_session["n_draws"]=data.groupby(groups).size()
     per_session=per_session.reset_index()
@@ -80,80 +86,188 @@ def summarize(data):
 def marker_line(model, label=False):
     name,color,marker,style=STYLE[model]
     return Line2D([0],[0],lw=1.05,linestyle=style,color=color,marker=marker,markersize=3.45,
-                  markeredgewidth=.55,label=name if label else None)
+                  markerfacecolor="none" if model == "eegnet" else color,
+                  markeredgewidth=.85 if model == "eegnet" else .55,label=name if label else None)
 
 
-def plot(summary,frequency,stem,out):
-    models=[model for model in POTENTIAL if model in set(summary.model)]
-    subset=summary[summary.frequency_hz.eq(frequency)]
-    fig=plt.figure(figsize=(5.5,3.87),facecolor="white")
-    fig.legend(handles=[marker_line(model,label=True) for model in models],
-               loc="upper center",bbox_to_anchor=(.513,.982),ncol=3,frameon=False,
-               borderaxespad=0,labelspacing=.39,fontsize=8.0,handlelength=1.7,
-               handletextpad=.38,columnspacing=1.15)
-    for i,(variant,row_label) in enumerate(zip(INPUTS,ROW_LABELS)):
-        y=(.540,.132)[i]
-        fig.text(.515,y+.281,row_label,ha="center",fontsize=9.1)
-        for j,(metric,label) in enumerate(METRICS.items()):
-            left=.125+j*.305
-            ax=fig.add_axes((left,y,.220,.236))
-            values=summary[summary.metric.eq(metric+"_mean")]
-            lo,hi=values.ci_low.min(),values.ci_high.max()
-            pad=(hi-lo)*.055
-            ax.set_ylim(lo-pad,hi+pad)
-            points=subset[subset.query_data.eq(variant)&subset.metric.eq(metric+"_mean")]
+
+def set_metric_axis(ax, points, metric):
+    """Tight bounds including all observed points and confidence intervals."""
+    values = points[["value", "ci_low", "ci_high"]].to_numpy(dtype=float).ravel()
+    values = values[np.isfinite(values)]
+    if not len(values):
+        return
+    lo, hi = float(values.min()), float(values.max())
+    nonlinear = metric == "r2" and lo < -.5 and abs(lo) > 2 * max(hi, .2)
+    if nonlinear:
+        ax.set_yscale("symlog", linthresh=.4, linscale=1)
+        transform = ax.yaxis.get_transform()
+        bounds = transform.transform(np.array([lo, hi]))
+        span = max(bounds[1]-bounds[0], .02)
+        bounds += np.array([-.03, .03])*span
+        lower, upper = transform.inverted().transform(bounds)
+        upper = min(1., upper)
+        ax.set_ylim(lower, upper)
+        bounds = transform.transform(np.array([lower, upper]))
+        candidates = list(np.round(np.arange(-.4, 1.01, .1), 10))
+        candidates += [-.5, -.6, -.8]
+        for exponent in range(8):
+            candidates += [-m*10.**exponent for m in (1, 2, 5)]
+        visible = sorted(set(v for v in candidates if lower <= v <= upper))
+        if not visible:
+            visible = [lo, hi]
+        # Prioritize zero, then the extreme ticks, then fill intermediate positions.
+        ordered = [0., visible[0], visible[-1]] + sorted(visible, key=lambda x: (abs(x), x))
+        ticks, positions = [], []
+        for v in ordered:
+            if not lower <= v <= upper:
+                continue
+            p = float(transform.transform(np.array([v]))[0])
+            if all(abs(p-q) >= .105*(bounds[1]-bounds[0]) for q in positions):
+                ticks.append(v)
+                positions.append(p)
+        ax.yaxis.set_major_locator(FixedLocator(sorted(ticks)))
+        ax.yaxis.set_minor_locator(NullLocator())
+    else:
+        ax.set_yscale("linear")
+        span = max(hi-lo, .02 if metric != "rmse_cm_s" else 1.)
+        bottom, top = lo-.035*span, hi+.035*span
+        if metric == "pearson_r":
+            bottom, top = max(-1., bottom), min(1., top)
+            if lo >= 0:
+                bottom = max(0., bottom)
+        elif metric == "r2":
+            top = min(1., top)
+            if lo >= 0:
+                bottom = max(0., bottom)
+        elif metric == "rmse_cm_s":
+            bottom = max(0., bottom)
+        ax.set_ylim(bottom, top)
+        ax.yaxis.set_major_locator(MaxNLocator(nbins=7 if metric == "r2" else 5))
+    ax.yaxis.set_major_formatter(FuncFormatter(lambda x, _: f"{x:.4g}".replace("-", "−")))
+    ax.set_ylabel(METRICS[metric])
+    if metric in ("r2", "pearson_r") and ax.get_ylim()[0] <= 0 <= ax.get_ylim()[1]:
+        ax.axhline(0, color="#a7b2b2", lw=.65, ls=":", zorder=1)
+
+
+def plot(summary, frequency, stem, out):
+    subset = summary[summary.frequency_hz.eq(frequency)]
+    models = [m for m in POTENTIAL if m in set(subset.model)]
+    data = subset[subset.model.isin(models) & subset.metric.isin(
+        [m+"_mean" for m in METRICS])].copy()
+    if data.duplicated(["model", "query_data", "metric", "k"]).any():
+        raise ValueError("Ambiguous calibration comparison; resolve aggregation/context first")
+    scale_data = data
+    fig, axes = plt.subplots(2, 3, figsize=(7.8, 4.65), facecolor="white", sharey="col", sharex=True)
+    fig.subplots_adjust(left=.105, right=.975, bottom=.135, top=.80, hspace=.42, wspace=.52)
+    fig.legend(handles=[marker_line(m, label=True) for m in models],
+               loc="upper center", bbox_to_anchor=(.5,.985), ncol=4,
+               frameon=False, fontsize=9, handlelength=2.0,
+               labelspacing=.5, columnspacing=1.25)
+    for i, (variant, row_label) in enumerate(zip(INPUTS, ROW_LABELS)):
+        row = axes[i]
+        fig.text(.54, row[0].get_position().y1+.026, row_label,
+                 ha="center", fontsize=10)
+        for j, (metric, label) in enumerate(METRICS.items()):
+            ax = row[j]
+            points = data[data.query_data.eq(variant) & data.metric.eq(metric+"_mean")]
             for model in models:
-                _,color,marker,style=STYLE[model]
-                series=points[points.model.eq(model)].set_index("k").reindex(KS)
-                selected=series.value.notna()
-                x=series.index.to_numpy()
-                ax.vlines(x[selected],series.loc[selected,"ci_low"],series.loc[selected,"ci_high"],
-                          color=color,alpha=.54,lw=.69,zorder=2)
-                ax.plot(x,series.value,color=color,marker=marker,linestyle=style,lw=1.05,
-                        markersize=3.45,markeredgewidth=.55,zorder=3)
+                _, color, marker, style = STYLE[model]
+                series = points[points.model.eq(model)].set_index("k").reindex(KS)
+                valid = series.value.notna()
+                ci = valid & series.ci_low.notna() & series.ci_high.notna()
+                ax.vlines(series.index[ci], series.loc[ci,"ci_low"],
+                          series.loc[ci,"ci_high"], color=color, alpha=.65, lw=.85, zorder=2)
+                # Keep missing correlations as NaN: no connecting line across them.
+                ax.plot(series.index, series.value, color=color, marker=marker,
+                        linestyle=style, lw=1.3,
+                        markersize=5.8 if model=="eegnet" else 4.1,
+                        markerfacecolor="none" if model=="eegnet" else color,
+                        markeredgewidth=.95 if model=="eegnet" else .6,
+                        zorder=4 if model=="eegnet" else 3)
+            set_metric_axis(ax, scale_data[scale_data.metric.eq(metric+"_mean")], metric)
+            ax.tick_params(labelleft=True, labelbottom=(i==1))
             ax.spines[["top","right"]].set_visible(False)
             for side in ("left","bottom"):
                 ax.spines[side].set_color("#556368")
-                ax.spines[side].set_linewidth(.55)
-            ax.grid(axis="y",color="#e4e9e8",lw=.48)
+                ax.spines[side].set_linewidth(.65)
+            ax.grid(axis="y", color="#e4e9e8", lw=.55)
             ax.set_axisbelow(True)
             ax.set_xticks(KS)
-            ax.set_xlim(-.75,20.75)
-            if metric=="r2":
-                ax.set_yticks([-.05,.10,.25,.40])
-                ax.axhline(0,color="#a7b2b2",lw=.52,linestyle=":",zorder=1)
-            else:
-                ax.yaxis.set_major_locator(MaxNLocator(nbins=4))
-            ax.tick_params(length=2.5,width=.55,pad=2)
-            ax.set_ylabel(label,labelpad=2)
-            ax.text(-.055,1.059,chr(ord("A")+3*i+j),transform=ax.transAxes,
-                    fontsize=10.5,weight="bold",ha="left")
-    fig.text(.525,.040,r"Number of labeled calibration trials, $k$",ha="center",fontsize=9)
-    fig.canvas.draw()
-    b=fig.get_tightbbox(fig.canvas.get_renderer())
-    assert -0.01<=b.x0<b.x1<=5.51 and -.01<=b.y0<b.y1<=3.88,b
-    for extension in ("pdf","svg","png"):
-        metadata=({"CreationDate":None,"ModDate":None} if extension=="pdf" else
-                  {"Date":None} if extension=="svg" else None)
-        fig.savefig(out/f"{stem}.{extension}",dpi=600,facecolor="white",metadata=metadata)
+            ax.set_xlim(-.8, 20.8)
+            ax.tick_params(length=3, width=.65, pad=3)
+            ax.text(-.07, 1.025, chr(ord("A")+3*i+j), transform=ax.transAxes,
+                    fontsize=11, weight="bold", ha="left")
+    fig.supxlabel(r"Number of labeled calibration trials, $k$", y=.035, fontsize=10)
+    for ext in ("pdf", "svg", "png"):
+        metadata = ({"CreationDate":None, "ModDate":None} if ext=="pdf" else
+                    {"Date":None} if ext=="svg" else None)
+        fig.savefig(out/f"{stem}.{ext}", dpi=600, facecolor="white",
+                    bbox_inches="tight", pad_inches=.08, metadata=metadata)
+    # Match the two conditions within this frequency, not across separate figures.
+    for j in range(3):
+        assert np.allclose(axes[0,j].get_ylim(), axes[1,j].get_ylim())
+        assert np.array_equal(axes[0,j].get_yticks(), axes[1,j].get_yticks())
     plt.close(fig)
+    # Keep evaluation provenance in the source table, not in plot labels.
+    data.to_csv(out/f"{stem}_source.csv", index=False)
+
+
+def read_lora_metrics(directory):
+    directory = Path(directory)
+    tables = []
+    for arm in ("recorded", "amp10"):
+        path = directory / f"task4_4_metrics_{arm}_summary.csv"
+        d = pd.read_csv(path, dtype={"frequency_hz": str})
+        if set(d.arm) != {arm} or set(d["mask"]) != {"native"}:
+            raise ValueError(f"Unexpected arm or mask: {path}")
+        query = d[d.split.eq("query")]
+        expected = {(method, freq, k, field)
+                    for method in ("eegnet_lora", "eegnet_lora_ensemble")
+                    for freq in ("pooled", "3", "20") for k in KS for field in FIELDS}
+        keys = ["method", "frequency_hz", "k", "metric"]
+        if query.duplicated(keys).any() or set(query[keys].itertuples(index=False, name=None)) != expected:
+            raise ValueError(f"Incomplete or ambiguous LoRA metrics: {path}")
+        tables.append(d)
+    return pd.concat(tables, ignore_index=True)
+
+
+
+def combine_lora(summary, lora):
+    new = lora[lora.split.eq("query") & lora.method.eq("eegnet_lora_ensemble")].copy()
+    new["model"] = new.method
+    new["query_data"] = new.arm.map({"recorded": INPUTS[0], "amp10": INPUTS[1]})
+    new["frequency_hz"] = new.frequency_hz.map({"pooled": "pooled", "3": 3, "20": 20})
+    return pd.concat([summary, new], ignore_index=True)
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--source-dir", type=Path, default=HERE / "source_data")
     parser.add_argument("--output-dir", type=Path, default=HERE.parent / "figures")
+    parser.add_argument("--include-lora", action="store_true", help="Include EEGNet-LoRA in the principal plots")
+    parser.add_argument("--lora-root", type=Path)
+    parser.add_argument("--lora-ref", default="origin/eegnet-lora", help=argparse.SUPPRESS)
+    parser.add_argument("--lora-metrics-dir", type=Path)
     args = parser.parse_args()
-    source, out = args.source_dir, args.output_dir
-    def read(name):
-        path = source / name
-        if not path.is_file():
-            parser.error(f"Missing original figure data: {path}")
-        return pd.read_csv(path, float_precision="round_trip")
-    out.mkdir(parents=True, exist_ok=True)
-    draws = read("matched_per_draw.csv")
-    _, summary = summarize(draws)
+    path = args.source_dir / "matched_per_draw.csv"
+    if not path.is_file():
+        parser.error(f"Missing original figure data: {path}")
+    _, summary = summarize(pd.read_csv(path))
+    metrics_dir = args.lora_metrics_dir
+    if args.include_lora and metrics_dir is None:
+        root = (args.lora_root or HERE.parent) / "task4_results"
+        candidates = (root / "archived_only", root)
+        metrics_dir = next((p for p in candidates if all(
+            (p/f"task4_4_metrics_{arm}_summary.csv").is_file()
+            for arm in ("recorded", "amp10"))), None)
+        if metrics_dir is None:
+            parser.error("Provide --lora-metrics-dir containing both LoRA metric summaries")
+    if metrics_dir is not None:
+        summary = combine_lora(summary, read_lora_metrics(metrics_dir))
     configure_fonts()
+    out = args.output_dir
+    out.mkdir(parents=True, exist_ok=True)
     for freq, stem in (("pooled", "figure3"), (3, "figure3_3hz"), (20, "figure3_20hz")):
         plot(summary, freq, stem, out)
 
