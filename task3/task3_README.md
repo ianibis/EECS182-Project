@@ -44,9 +44,11 @@ checkout artifacts before falling back to the archived Box files.
 ## Public sample verification
 
 Run the commands from the checkout with Python, NumPy, pandas, SciPy, h5py,
-and PyTorch installed. With TASK3_DATA_ROOT unset the scripts discover the
-sample under data/. When selecting a separate data tree, set TASK3_DATA_ROOT
-to its root. Set GRU_CHECKPOINT to the trusted original seed-1 checkpoint.
+and PyTorch installed. With TASK3_DATA_ROOT unset, a checkout uses the full
+layout under data/exports/ when present and falls back to the sample under
+data/export_outputs/. Run sample verification in a sample-only checkout or
+point TASK3_DATA_ROOT at a separate sample-only data root. Set GRU_CHECKPOINT
+to the trusted original seed-1 checkpoint.
 Keep the four archived seed peers beside it, or in
 task3_results/gru/ensemble/checkpoints/ in the checkout.
 

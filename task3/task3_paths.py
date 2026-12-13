@@ -9,13 +9,13 @@ if str(REPO) not in sys.path:
 
 from EECS182_NHP_data_loader import Paths
 
-DATA_ROOT = Path(os.environ.get('TASK3_DATA_ROOT', REPO)).expanduser().resolve()
+DATA_ROOT = Path(os.environ.get('TASK3_DATA_ROOT') or REPO).expanduser().resolve()
 GRU_RESULTS = REPO / 'task3_results' / 'gru'
 MLP_RESULTS = REPO / 'task4_results' / 'mlp'
 
 
 def feature_root(root):
-    if (root / 'export_outputs').is_dir():
+    if (root / 'exports').is_dir() or (root / 'export_outputs').is_dir():
         return root
     if root == REPO or (root / 'data').is_dir():
         return root / 'data'
@@ -24,7 +24,8 @@ def feature_root(root):
 
 def data_paths(root):
     features = feature_root(root)
-    if (features / 'export_outputs').is_dir():
+    # A mixed checkout uses the full layout, as Task 5 expects.
+    if not (features / 'exports').is_dir() and (features / 'export_outputs').is_dir():
         exports = features / 'export_outputs'
         parrm = features / 'parrm_outputs' / 'parrm_h5'
         kinematics = features / 'kinematics_v3' / 'bins50ms'
