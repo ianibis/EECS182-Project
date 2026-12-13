@@ -1,30 +1,6 @@
-# Notes
+# Task 3 notes
 
 These notes summarize what we found in Task 3, the "problem size check". The question behind it: before we build anything fancy, how well does a simple decoder predict hand movement from the brain signal, and how much does stimulation hurt it?
-
-## Reproducing the numbers
-
-The `results/` folder isn't on GitHub, so you'll need to run the scripts yourself. First, one-time setup:
-
-1. Unzip the shared data into a `data/` folder in the repo. The expected folder names are listed in `PATHS` at the top of `task3/task3_common.py`.
-2. Create the virtual environment and install the packages:
-   ```
-   python -m venv .venv
-   .venv\Scripts\pip install -r requirements.txt
-   ```
-
-On Mac or Linux, use `.venv/bin/pip` and `.venv/bin/python` instead.
-
-Then run the scripts from the repository root. All Task 3 code is in the `task3/` folder, and each script saves CSV files to `task3_results/`:
-
-```
-.venv\Scripts\python task3/task3_1_ridge.py                  # Task 3.1 with the default settings (19 lags, as in the GRU)
-.venv\Scripts\python task3/task3_1_ridge.py --lags 9         # shorter history (we also tried 14 and 29)
-.venv\Scripts\python task3/task3_1_ridge_within_session.py   # Task 3.1 same-day check (accepts --lags)
-.venv\Scripts\python task3/task3_1_xgboost.py --device cuda  # Task 3.1 with XGBoost (drop --device cuda without an NVIDIA GPU)
-.venv\Scripts\python task3/task3_2_parrm.py                  # Task 3.2: PARRM (k = 0), then ridge refit on k = 2-20 ON trials
-.venv\Scripts\python task3/task3_3_stif.py                   # Task 3.3 (accepts --lags)
-```
 
 ## Terms used below
 
@@ -269,14 +245,3 @@ Our results match **outcome 3 on slide 24: poor accuracy even without stimulatio
 - The stimulation signal on its own predicts nothing.
 
 Following slide 24, the project should make the **semi-synthetic results the main result**. On the real data there's very little accuracy to lose, and so very little for any recalibration method to win back.
-
-## GRU and MLP benchmarks
-
-The released evaluation uses 20 same-day stimulation-OFF calibration
-trials and 30 disjoint query trials. Task 4.1's matched ON-context draws
-are a separate protocol. See [Task 3](task3/task3_README.md) and
-[Task 4](task4/README.md) for commands and result paths.
-
-The five-seed GRU had mean OFF test R² 0.197518.
-The conventional OFF-trained MLP had mean OFF test R² 0.206771.
-Model checkpoints, neural recordings, and large feature caches remain in Box.

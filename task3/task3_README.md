@@ -69,3 +69,22 @@ python -B task3/task3_gru_results.py --device cpu --split val --dataset all
 Each adaptation uses 20 same-day trials without stimulation and a time correction fitted on them, then scores 30 disjoint query trials per session, on: no stimulation, recorded 1×, 10×, PARRM-cleaned. This differs from the Task 4.1 draws.
 
 `task3_gru_core.py` holds model loading, features, calibration and scoring; `task3_paths.py` maps repo and Box paths. Outputs: `task3_results/gru/{training,calibration,ensemble}/`, plus `sessions.csv` and `aggregate.csv` per split. The verifier writes `benchmark.csv` (score tolerance 1e-4, exact bin counts). The archived 5-seed R² without stimulation is 0.204977 (validation) and 0.197518 (test). `--self-test` exists on the ensemble, results and multitask scripts.
+
+### Full-dataset inputs (GRU and MLP)
+
+Paths are relative to `TASK3_DATA_ROOT` (the Box project root).
+
+| Path | Holds |
+| --- | --- |
+| `EECS182_data_manifest.csv`, `splits.json` | sessions, days, trial split, same-day reference |
+| `export_outputs/trials/`, `kinematics_v3/bins50ms/` | trial events, velocity labels |
+| `features/export_none/`, `features/parrm_none/` | features of recorded and PARRM-cleaned recordings |
+| `features/hf200_400_off/`, `features/task3_parrm_amp_hf_s0001p000/` | 200–400 Hz features, without and with stimulation |
+| `features/task3_parrm_amp_s0010p000/`, `features/task3_parrm_amp_hf_s0010p000/` | 10× features |
+| `semisynthetic/parrm_amp10/` | 10× recordings and `metadata.csv` |
+| `Task4/results/feature_cache/` | optional cleaned 200–400 Hz cache; built from `parrm_outputs/parrm_h5/` if missing |
+| `Task4/results/mlp/recorded_high_band/` | recorded 200–400 Hz training cache, if absent from `features/` |
+| `results/task3/checkpoints/` | GRU seed 1 and ensemble seeds 2–5 |
+| `Task4/results/mlp/{off,on_1x,on_10x}/checkpoint.pt` | archived MLPs |
+
+Task-3 notes and findings: [task3_notes.md](task3_notes.md).

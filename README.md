@@ -74,7 +74,7 @@ The monkey repeats a fixed reach sequence, so the labels-only baseline already r
 export TASK3_DATA_ROOT=/path/to/full/dataset
 ```
 
-Then follow [task3](task3/task3_README.md), [task4](task4/README.md), [task5](task5/README.md). The 10× semi-synthetic recordings (`recorded + 9 × PARRM artifact`): [semisynthetic/semi_synthetic_README.md](semisynthetic/semi_synthetic_README.md).
+Then follow [task3](task3/task3_README.md), [task4](task4/README.md), [task5](task5/README.md). The 10× semi-synthetic recordings (`recorded + 9 × PARRM artifact`): [semisynthetic/README.md](semisynthetic/README.md).
 
 ## Layout
 
