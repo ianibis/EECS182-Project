@@ -78,6 +78,13 @@ git lfs install && git lfs pull
 .venv/bin/python task5/task5_repo_data.py --check
 ```
 
+The saved Task 4 EEGNet, LoRA and DoRA models are checked on the same sessions; see
+[task4/README.md](task4/README.md):
+
+```bash
+.venv/bin/python task4/task4_repo_data.py --check
+```
+
 ## Layout
 
 Results live in one folder per task: `task3_results/`, `task4_results/`,

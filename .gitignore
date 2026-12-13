@@ -50,3 +50,6 @@ task4_2_run/
 # Task 5: the trial cache, and output made without the full dataset
 /data/task5_cache/
 /data/task5_partial/
+
+# Task 4: output made without the full dataset
+/data/task4_partial/

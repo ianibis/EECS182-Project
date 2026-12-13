@@ -20,6 +20,7 @@ Sections
 # ---------------------------------------------------------------------------
 
 import copy
+import dataclasses
 import json
 import math
 import os
@@ -42,6 +43,9 @@ TASK4_RESULTS = os.path.join(PROJECT_ROOT, "task4_results")  # committed CSVs an
 CHECKPOINT_DIR = os.path.join(TASK4_DIR, "checkpoints")
 TRAINING_LOG_DIR = os.path.join(TASK4_DIR, "training_logs")
 DRAWS_PATH = os.path.join(TASK4_RESULTS, "draws.json")
+# New files made without all 70 sessions go here (git-ignored), so a run on the six
+# sessions in this repository never overwrites the committed results.
+PARTIAL_DIR = os.path.join(DATA_DIR, "task4_partial")
 BIN_S = 0.05  # 50 ms bins
 
 os.makedirs(TASK4_RESULTS, exist_ok=True)  # notebooks write their CSVs here
@@ -52,19 +56,81 @@ if PROJECT_ROOT not in sys.path:
 import EECS182_NHP_data_loader as lab_loader
 import EECS182_NHP_features as lab_features
 
-LOADER_PATHS = lab_loader.Paths(
-    root=DATA_DIR,
-    export_dir=os.path.join(DATA_DIR, "export_outputs", "h5_export_outputs"),
-    trial_dir=os.path.join(DATA_DIR, "export_outputs", "trials"),
-    kin_dir=os.path.join(DATA_DIR, "kinematics_v3", "bins50ms"),
+# Where the recordings are, in the order Task 5 uses (task5/task5_config.py):
+#   1. TASK3_DATA_ROOT, if you set it: the full dataset, for example the Box folder
+#   2. data/exports/: a local copy of the full dataset in the older folder layout
+#   3. data/export_outputs/: the six sessions that are committed to this repository
+# A layout names the folders of the recordings, trial tables, kinematics and PARRM files,
+# and the folders the 10x recordings may be in (the first one that exists is used).
+RECORDING_LAYOUTS = (
+    dict(  # older local layout
+        export="exports/export_h5_LFPs",
+        trials="exports/export_trials",
+        kinematics="kinematics_bins50ms/bins50ms",
+        parrm="parrm/parrm_h5_LFPs",
+        amp10=("semi_synthetic", "semisynthetic"),
+    ),
+    dict(  # layout of this repository and of the Box folder
+        export="export_outputs/h5_export_outputs",
+        trials="export_outputs/trials",
+        kinematics="kinematics_v3/bins50ms",
+        parrm="parrm_outputs/parrm_h5",
+        amp10=("semisynthetic", "semi_synthetic"),
+    ),
 )
-
-SEMISYNTHETIC_EXPORT_DIR = os.path.join(
-    DATA_DIR, "semi_synthetic", "parrm_amp10", "h5_export_outputs"
-)
+AMP10_SUBFOLDER = "parrm_amp10/h5_export_outputs"
 AMP10_VARIANT = "amp10"  # feature_variant label for rows scored on the 10x recording
 
-PARRM_DIR = os.path.join(DATA_DIR, "parrm_outputs", "parrm_h5")
+
+def find_recordings(root=None):
+    """(loader paths, 10x recording folder) of the first place that holds recordings.
+
+    `root` (default: TASK3_DATA_ROOT) may be the data folder or the folder above it.
+    """
+    root = root or os.environ.get("TASK3_DATA_ROOT")
+    if root:
+        root = os.path.abspath(os.path.expanduser(str(root)))
+        bases = [root, os.path.join(root, "data")]
+    else:
+        bases = [DATA_DIR]
+
+    def folder(base, relative):
+        return os.path.join(base, *relative.split("/"))
+
+    found = [
+        (base, layout)
+        for base in bases
+        for layout in RECORDING_LAYOUTS
+        if os.path.isdir(folder(base, layout["export"]))
+    ]
+    if root and not found:
+        raise FileNotFoundError(f"No recordings under {root}")
+    # With no recordings at all, keep this repository's layout so the import still works.
+    base, layout = found[0] if found else (DATA_DIR, RECORDING_LAYOUTS[-1])
+    paths = lab_loader.Paths(
+        root=base,
+        export_dir=folder(base, layout["export"]),
+        trial_dir=folder(base, layout["trials"]),
+        parrm_dir=folder(base, layout["parrm"]),
+        kin_dir=folder(base, layout["kinematics"]),
+    )
+    amp10_folders = [
+        folder(base, f"{name}/{AMP10_SUBFOLDER}") for name in layout["amp10"]
+    ]
+    amp10_dir = next((p for p in amp10_folders if os.path.isdir(p)), amp10_folders[0])
+    return paths, amp10_dir
+
+
+def use_recordings(root=None, amp10_dir=None):
+    """Point every loader in this module at the recordings under `root`."""
+    global LOADER_PATHS, SEMISYNTHETIC_EXPORT_DIR, PARRM_DIR
+    LOADER_PATHS, SEMISYNTHETIC_EXPORT_DIR = find_recordings(root)
+    if amp10_dir:
+        SEMISYNTHETIC_EXPORT_DIR = os.path.abspath(os.path.expanduser(str(amp10_dir)))
+    PARRM_DIR = LOADER_PATHS.parrm_dir
+
+
+use_recordings()  # sets LOADER_PATHS, SEMISYNTHETIC_EXPORT_DIR and PARRM_DIR
 
 MANIFEST_PATH = os.path.join(PROJECT_ROOT, "EECS182_data_manifest.csv")
 SPLITS_PATH = os.path.join(PROJECT_ROOT, "splits.json")
@@ -239,30 +305,19 @@ def valid_bin_rows(dataset):
     return bin_features, bin_velocity
 
 
-def semisynthetic_paths(export_dir=SEMISYNTHETIC_EXPORT_DIR):
+def semisynthetic_paths(export_dir=None):
     """Loader paths that read LFP from the 10x semi-synthetic export folder.
 
     Trials and kinematics are unchanged by the amplification, so only export_dir moves.
     """
-    paths = lab_loader.Paths(
-        root=DATA_DIR,
-        export_dir=export_dir,
-        trial_dir=os.path.join(DATA_DIR, "export_outputs", "trials"),
-        kin_dir=os.path.join(DATA_DIR, "kinematics_v3", "bins50ms"),
+    return dataclasses.replace(
+        LOADER_PATHS, export_dir=export_dir or SEMISYNTHETIC_EXPORT_DIR
     )
-    return paths
 
 
-def parrm_paths(parrm_dir=PARRM_DIR):
+def parrm_paths(parrm_dir=None):
     """Loader paths that can read the PARRM-cleaned LFP via source='parrm'."""
-    paths = lab_loader.Paths(
-        root=DATA_DIR,
-        export_dir=os.path.join(DATA_DIR, "export_outputs", "h5_export_outputs"),
-        trial_dir=os.path.join(DATA_DIR, "export_outputs", "trials"),
-        parrm_dir=parrm_dir,
-        kin_dir=os.path.join(DATA_DIR, "kinematics_v3", "bins50ms"),
-    )
-    return paths
+    return dataclasses.replace(LOADER_PATHS, parrm_dir=parrm_dir or PARRM_DIR)
 
 
 def load_lfp_dataset(session, trials, paths=None, source="export"):
@@ -324,6 +379,27 @@ def sessions_in_split(part, stimulation_flag):
         if session_stimulation == stimulation_flag:
             selected_sessions.append(session)
     return selected_sessions
+
+
+def present_sessions(sessions):
+    """The sessions among `sessions` whose recording, trial table and kinematics are here.
+
+    This repository holds six of the 70 sessions, so a check on its data scores the ones
+    it finds. A session with only some of its files is an error, not a skip.
+    """
+    present = []
+    for session in sessions:
+        files = [
+            os.path.join(LOADER_PATHS.export_dir, f"{session}.h5"),
+            os.path.join(LOADER_PATHS.trial_dir, f"{session}_trials.csv"),
+            os.path.join(LOADER_PATHS.kin_dir, f"{session}_bins50ms.csv"),
+        ]
+        missing = [path for path in files if not os.path.isfile(path)]
+        if not missing:
+            present.append(session)
+        elif len(missing) < len(files):
+            raise FileNotFoundError(f"{session} is incomplete: missing {missing}")
+    return present
 
 
 STIMULATION_OFF_TRAINING_SESSIONS = sessions_in_split("train", STIMULATION_OFF)
