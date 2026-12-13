@@ -41,6 +41,21 @@ The existing `TASK3_DATA_ROOT` setting is shared by the GRU and MLP. Checkout
 results stay local. Calibration and checkpoint lookups prefer generated
 checkout artifacts before falling back to the archived Box files.
 
+## Check archived GRU scores
+
+Run from a sample-only checkout with the trusted original seed-1 checkpoint
+and its archived peers available. Set GRU_CHECKPOINT to the seed-1 path.
+
+    python -B task3/task3_gru_repo_data.py --check --checkpoint "$GRU_CHECKPOINT"
+
+The default is the test split. Use --split val for OFF validation. The check
+prints a fresh temporary report directory, or accepts a new directory with
+--output. It writes check.csv and summary.txt and includes the original
+evaluation tables. A comparison passes when its scored-bin count matches and
+its absolute R² difference is at most 0.0001. Missing optional 10× or PARRM
+inputs appear as skipped. A missing or invalid expected score exits with
+status 1 and is listed in the report. At least one comparison must pass.
+
 ## Public sample verification
 
 Run the commands from the checkout with Python, NumPy, pandas, SciPy, h5py,

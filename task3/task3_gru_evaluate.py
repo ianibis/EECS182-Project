@@ -19,9 +19,6 @@ SCORES = ['r2_vx', 'r2_vy', 'r2', 'r2_time', 'neural_gain',
           'r2_time_adapted', 'gain_over_adapted_time']
 
 
-ON_SOURCES = (('on_1x', 'recorded'), ('on_10x', 'amp10'), ('on_parrm', 'parrm'))
-
-
 def parrm_high_path(root, session, source):
     path = gru.high_band_path(root, session, source)
     if source != 'parrm' or path.is_file():
@@ -32,20 +29,13 @@ def parrm_high_path(root, session, source):
     return GRU_RESULTS / 'feature_cache' / 'hf200_400_parrm' / path.name
 
 
-def query_sources(off, on_sessions, off_reference):
-    yield off, 'off', 'recorded'
-    for session in on_sessions:
-        if off_reference[session] == off:
-            for dataset, source in ON_SOURCES:
-                yield session, dataset, source
-
-
-def check_inputs(manifest, splits, split, on_sessions, off_sessions, *, sample=False):
+def check_inputs(manifest, splits, split, on_sessions, off_sessions, *, sample=False, selected_sources=None):
     sample_inputs.check_inference_inputs(ROOT, manifest, splits, split, on_sessions, off_sessions,
-                                         parrm_high_path, sample=sample)
+                                         parrm_high_path, sample=sample, selected_sources=selected_sources)
 
 
-def evaluate(split, device, *, sample=False, output_dir=None, checkpoint=None):
+def evaluate(split, device, *, sample=False, output_dir=None, checkpoint=None,
+             selected_sources=None, compare_saved=True):
     manifest, splits = gru.read_project(ROOT)
     paths = gru.paths(ROOT)
     on_sessions, off_sessions = sample_inputs.evaluation_sessions(ROOT, manifest, splits, split,
@@ -53,7 +43,8 @@ def evaluate(split, device, *, sample=False, output_dir=None, checkpoint=None):
     if not sample and set(off_sessions) != {s for s in splits['sessions'][split]
                                             if manifest.loc[s, 'condition'] == 'no_stim'}:
         raise ValueError(f'{split}: matched OFF sessions differ from the saved split')
-    check_inputs(manifest, splits, split, on_sessions, off_sessions, sample=sample)
+    check_inputs(manifest, splits, split, on_sessions, off_sessions, sample=sample,
+                 selected_sources=selected_sources)
     saved, states = gru.load_models(ROOT, checkpoint or CHECKPOINT, device)
     if set(splits['sessions']['test']) & (set(saved['train_sessions']) | set(saved['val_sessions'])):
         raise ValueError('Test sessions overlap checkpoint training or validation sessions')
@@ -93,7 +84,8 @@ def evaluate(split, device, *, sample=False, output_dir=None, checkpoint=None):
         models = [gru.fit_session(config, states[seed], pool, scale, device, lr, epochs, seed)
                   for seed in gru.SEEDS]
         pool_pred = gru.average(models, pool, device)
-        for session, variant, source in query_sources(off, on_sessions, splits['off_reference']):
+        for session, variant, source in sample_inputs.query_sources(
+                off, on_sessions, splits['off_reference'], selected_sources):
             if session != off:
                 feature_path = parrm_high_path(ROOT, session, source)
                 feat = gru.session_features(ROOT, session, source, paths, splits, manifest,
@@ -130,12 +122,13 @@ def evaluate(split, device, *, sample=False, output_dir=None, checkpoint=None):
     archived = GRU_RESULTS / ('validation' if split == 'val' else 'test')
     output = output_dir if sample else archived
     output.mkdir(parents=True, exist_ok=True)
-    if sample:
+    if sample and compare_saved:
         sample_inputs.compare_archive(data, archived / 'sessions.csv',
                                       ['split', 'session', 'dataset', 'condition', 'off_reference'])
     data.to_csv(output / 'sessions.csv', index=False)
     aggregate.to_csv(output / 'aggregate.csv', index=False)
     print(aggregate.to_string(index=False))
+    return data
 
 
 def main():

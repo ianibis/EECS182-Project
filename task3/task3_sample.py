@@ -8,6 +8,18 @@ import task3_gru_core as gru
 from task3_paths import REPO, feature_root, stored_path
 
 
+ON_SOURCES = (('on_1x', 'recorded'), ('on_10x', 'amp10'), ('on_parrm', 'parrm'))
+
+
+def query_sources(off, on_sessions, off_reference, selected_sources=None):
+    yield off, 'off', 'recorded'
+    for session in on_sessions:
+        if off_reference[session] == off:
+            entries = ON_SOURCES if selected_sources is None else selected_sources[session]
+            for dataset, source in entries:
+                yield session, dataset, source
+
+
 def output_directory(path):
     path = Path(path).resolve()
     if path.is_relative_to(REPO):
@@ -50,10 +62,12 @@ def verify_trials(session, paths, splits, training=False):
 
 
 def check_inference_inputs(root, manifest, splits, split, on_sessions, off_sessions,
-                           high_path, *, sample=False):
+                           high_path, *, sample=False, selected_sources=None):
     """Check the inputs before allowing Task 3 to load or cache features."""
+    amp10_sessions = {session for session in on_sessions
+                      if selected_sources is None or ('on_10x', 'amp10') in selected_sources[session]}
     metadata = (pd.read_csv(stored_path(root, 'semisynthetic/parrm_amp10/metadata.csv'))
-                .set_index('session') if on_sessions else None)
+                .set_index('session') if amp10_sessions else None)
     for session in on_sessions + off_sessions:
         if session not in splits['sessions'][split]:
             raise ValueError(f'{session} is outside {split}')
@@ -61,7 +75,10 @@ def check_inference_inputs(root, manifest, splits, split, on_sessions, off_sessi
         pool, query = set(partition['pool']), set(partition['query'])
         if len(pool) != 20 or len(query) != 30 or pool & query:
             raise ValueError(f'{session}: expected disjoint 20/30 trial sets')
-        sources = ('recorded', 'amp10', 'parrm') if session in on_sessions else ('recorded',)
+        sources = ('recorded',)
+        if session in on_sessions:
+            entries = ON_SOURCES if selected_sources is None else selected_sources[session]
+            sources = [source for _, source in entries]
         for source in sources:
             base = feature_root(root) / 'features' / gru.feature_variant(source, root) / f'{session}.h5'
             high = high_path(root, session, source)
@@ -82,12 +99,14 @@ def check_inference_inputs(root, manifest, splits, split, on_sessions, off_sessi
                 require_hdf(base)
         if session in on_sessions:
             off = splits['off_reference'][session]
-            row = metadata.loc[session]
             if (manifest.loc[off, 'condition'] != 'no_stim'
-                    or manifest.loc[off, 'date'] != manifest.loc[session, 'date']
-                    or row.off_reference != off or row.artifact_scale != 10
+                    or manifest.loc[off, 'date'] != manifest.loc[session, 'date']):
+                raise ValueError(f'{session}: invalid same-day OFF reference')
+        if session in amp10_sessions:
+            row = metadata.loc[session]
+            if (row.off_reference != off or row.artifact_scale != 10
                     or row.split != split or row.condition != manifest.loc[session, 'condition']):
-                raise ValueError(f'{session}: mismatched same-day OFF or 10x metadata')
+                raise ValueError(f'{session}: mismatched 10x metadata')
             for column in ('base_features', 'hf_features'):
                 path = stored_path(root, row[column])
                 if not path.is_file():
