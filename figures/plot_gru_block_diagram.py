@@ -7,6 +7,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 SVG_PATH = ROOT / "figures" / "output" / "gru_block_diagram.svg"
 PDF_PATH = ROOT / "figures" / "output" / "gru_block_diagram.pdf"
+PNG_PATH = ROOT / "figures" / "output" / "gru_block_diagram.png"
 
 FEATURE_COUNT, HIDDEN_SIZE, OUTPUT_SIZE = 280, 256, 2
 
@@ -194,9 +195,12 @@ def main():
     converter = shutil.which("rsvg-convert")
     if converter:
         PDF_PATH.parent.mkdir(parents=True, exist_ok=True)
-        subprocess.run([converter, "-f", "pdf", "-o", PDF_PATH, SVG_PATH], check=True,
-                       env={**os.environ, "SOURCE_DATE_EPOCH": "0"})
+        env = {**os.environ, "SOURCE_DATE_EPOCH": "0"}
+        subprocess.run([converter, "-f", "pdf", "-o", PDF_PATH, SVG_PATH], check=True, env=env)
+        subprocess.run([converter, "-f", "png", "-w", "2806", "-b", "white", "-o", PNG_PATH, SVG_PATH],
+                       check=True, env=env)
         print(PDF_PATH)
+        print(PNG_PATH)
 
 
 if __name__ == "__main__":

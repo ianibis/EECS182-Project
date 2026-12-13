@@ -92,6 +92,16 @@ data/                        6 sessions, PARRM (LFS), task 5 runs
 
 ## Figures
 
+### Paper figures
+
+Copies of the report's PDFs; their source tables aren't in the repo, so `make_all.py` can't redraw them.
+
+<table>
+<tr><td align="center"><a href="figures/report/figure1.pdf"><img src="figures/report/figure1.png" width="260"></a><br>Fig. 1: paradigm and decoding framework</td><td align="center"><a href="figures/report/figure2.pdf"><img src="figures/report/figure2.png" width="260"></a><br>Fig. 2: stimulation artifacts and conventional decoding</td><td align="center"><a href="figures/report/figure3_20hz.pdf"><img src="figures/report/figure3_20hz.png" width="260"></a><br>Fig. 3: decoding vs calibration trials, 20 Hz</td></tr>
+<tr><td align="center"><a href="figures/report/figure4.pdf"><img src="figures/report/figure4.png" width="260"></a><br>Fig. 4: neural dependence of transformer decoding</td><td align="center"><a href="figures/report/figure5.pdf"><img src="figures/report/figure5.png" width="260"></a><br>Fig. 5: ridge calibration and temporal jitter</td><td align="center"><a href="figures/report/training_curves_combined.pdf"><img src="figures/report/training_curves_combined.png" width="260"></a><br>Training curves, all models</td></tr>
+<tr><td align="center"><a href="figures/report/validation_curves_collated.pdf"><img src="figures/report/validation_curves_collated.png" width="260"></a><br>Validation curves, all models</td><td></td><td></td></tr>
+</table>
+
 ### Data and models
 
 <table>

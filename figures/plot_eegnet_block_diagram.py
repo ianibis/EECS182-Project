@@ -1,4 +1,7 @@
 import math
+import os
+import shutil
+import subprocess
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -139,3 +142,9 @@ def build_svg():
 if __name__ == "__main__":
     OUTPUT.write_text(build_svg(), encoding="utf-8")
     print(OUTPUT)
+    converter = shutil.which("rsvg-convert")
+    if converter:
+        pdf_path = OUTPUT.with_suffix(".pdf")
+        subprocess.run([converter, "-f", "pdf", "-o", pdf_path, OUTPUT], check=True,
+                       env={**os.environ, "SOURCE_DATE_EPOCH": "0"})
+        print(pdf_path)

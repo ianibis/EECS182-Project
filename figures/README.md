@@ -13,9 +13,9 @@ Runs every `plot_*.py` from the repo root and writes to `figures/output/`. Rerun
 | `plot_synthetic_frequency_diagram.py` | `synthetic_frequency_augmentation.{png,pdf}` | committed sessions | |
 | `plot_model_architectures.py` | `fig1_linear_regression.png` | `task4/checkpoints/ridge_raw.npz` | |
 | `plot_validation_animation.py` | `fig1_linear_regression_validation.{png,gif}` | `task4/checkpoints/ridge_raw.npz` | |
-| `plot_eegnet_block_diagram.py` | `eegnet_block_diagram.svg` | none | |
+| `plot_eegnet_block_diagram.py` | `eegnet_block_diagram.{svg,pdf}` | none; PDF needs `rsvg-convert` | |
 | `plot_eegnet_sampling_diagram.py` | `task4_2_sampling.svg` | none | |
-| `plot_gru_block_diagram.py` | `gru_block_diagram.{svg,pdf}` | none; PDF needs `rsvg-convert` | |
+| `plot_gru_block_diagram.py` | `gru_block_diagram.{svg,pdf,png}` | none; PDF/PNG need `rsvg-convert` | |
 | `plot_seed_curves.py` | `fig_val_curves.png`, `eegnet_fig_seed_spread.png`, `fig_synthetic_frequency_curves.png` | `task4/training_logs/` | |
 | `plot_per_model_curves.py` | `fig_curves_{eegnet,eegnet_fa,gru,mlp}.png` | `task4/training_logs/` | |
 | `plot_training_loss.py` | `fig_training_loss.png` | `task4/training_logs/` | |
@@ -41,3 +41,18 @@ They plot saved tables, not models. The inputs aren't committed; ask Zhen for th
 | 5 | `source_data/figure5_curve_per_seed.csv` |
 
 Check lab data-sharing approval before committing LFP or velocity traces. `--source-dir` and `--output-dir` override the paths.
+
+## Report figures
+
+Every figure file in the final report, and where the repo gets it.
+
+| Report file | Repo file | Match |
+|---|---|---|
+| `task4/fig_training_loss.png`, `fig_curves_{gru,eegnet,mlp}.png`, `fig_val_curves.png`, `fig_knn_neighbor_sweep.png` | `output/` (same names) | byte-identical |
+| `task4/eegnet_block_diagram.pdf` | `output/eegnet_block_diagram.pdf` | renders pixel-identical |
+| `task4/gru_block_diagram.png` | `output/gru_block_diagram.png` | same SVG, different rasterizer |
+| `task5/fig_simulation_check.png`, `fig_diversity_test.png` | `task5_results/` (same names) | byte-identical |
+| `figure1.pdf`, `figure2.pdf`, `figure4.pdf`, `figure5.pdf`, `task4/figure3_20hz.pdf` | `report/` | copied; `plot_figure*.py` need the inputs above |
+| `training_curves_combined.pdf`, `validation_curves_collated.pdf` | `report/` | copied; no script in the repo |
+
+`report/*.png` are 150 dpi previews of the copied PDFs for the README.
