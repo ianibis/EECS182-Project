@@ -1,92 +1,61 @@
-"""Plots for 4.2.3 (and the frequencies appendix): validation curves and the seed spread.
-
-Replaces the old ambiguous two-panel "baseline / synthetic frequencies" figure, which mixed
-the frequencies experiment into the seeds section. Now:
-  fig_val_curves.png   -- two panels, validation R2 after every training epoch:
-      left  = the five stimulation-off baseline runs
-      right = the five synthetic-frequency-augmented (frequency-augmented, evaluated on stimulation-on trials) runs, with the
-              stimulation-off mean as a dotted reference
-  fig_synthetic_frequency_curves.png -- the same left-panel style for the five synthetic-frequency-augmented runs,
-      used in the appendix where frequencies are actually introduced.
-
-Writes both into reports/figures/.
-"""
-
 import json
-import os
+from pathlib import Path
 
-import matplotlib
-matplotlib.use('Agg')
 import matplotlib.pyplot as plt
 import numpy as np
+from matplotlib.lines import Line2D
 
-ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-LOGS = os.path.join(ROOT, 'task4', 'training_logs')
-FIGDIR = os.path.join(ROOT, 'reports', 'figures')
+ROOT = Path(__file__).resolve().parents[1]
+LOG_DIR = ROOT / 'task4' / 'training_logs'
+FIGURE_DIR = ROOT / 'reports' / 'figures'
 SEEDS = [0, 1, 2, 3, 4]
-RUN_COLORS = ['#2f6fdb', '#e07b00', '#2e8b57', '#c62828', '#7b4fa8']
+SEED_COLORS = ['#2f6fdb', '#e07b00', '#2e8b57', '#c62828', '#7b4fa8']
+RUNNING_MEAN_EPOCHS = 5
 
 plt.rcParams.update({'font.size': 9, 'axes.spines.top': False,
                      'axes.spines.right': False})
 
 
-def load(method):
-    curves, bests, dots = [], [], []
+def load_runs(method):
+    curves, best_r2, best_points = [], [], []
     for seed in SEEDS:
-        d = json.load(open(os.path.join(LOGS, f'{method}_seed{seed}.json')))
-        log = d['training_log']
-        curves.append(([e['epoch'] for e in log], [e['val_r2'] for e in log]))
-        bests.append(d['best_val_r2'])
-        dots.append((d['best_epoch'], d['best_val_r2']))
-    return curves, np.array(bests), dots
+        run = json.loads((LOG_DIR / f'{method}_seed{seed}.json').read_text())
+        log = run['training_log']
+        curves.append(([row['epoch'] for row in log], [row['val_r2'] for row in log]))
+        best_r2.append(run['best_val_r2'])
+        best_points.append((run['best_epoch'], run['best_val_r2']))
+    return curves, np.array(best_r2), best_points
 
 
-def mean_and_running(curves, window=5):
-    """Seed mean at each common epoch, plus its trailing running average."""
-    n = min(len(r2) for _, r2 in curves)
-    epochs = np.asarray(curves[0][0][:n], dtype=float)
-    mean = np.asarray([r2[:n] for _, r2 in curves], dtype=float).mean(axis=0)
-    if len(mean) < window:
-        return epochs, mean, np.array([]), np.array([])
-    running = np.convolve(mean, np.ones(window) / window, mode='valid')
-    return epochs, mean, epochs[window - 1:], running
-
-
-def curves_panel(ax, curves, dots, bests, color, title, model_short, label_runs=False):
-    # One colour per run when the runs are named in the legend; a shared colour keeps the
-    # panel quiet when the legend is deliberately collapsed to a single "individual seeds".
-    for index, (epochs, r2) in enumerate(curves):
-        ax.plot(epochs, r2, lw=0.85,
-                color=RUN_COLORS[index] if label_runs else color,
-                alpha=0.8 if label_runs else 0.35,
-                label=f'{model_short}, random seed {index}' if label_runs else
-                      (f'{model_short} individual random seeds' if index == 0 else None))
-    epochs, mean, run_epochs, running = mean_and_running(curves, 5)
-    ax.plot(epochs, mean, lw=2.6, color='black', label=f'{model_short} random-seed mean (n=5)')
-    if len(run_epochs):
-        ax.plot(run_epochs, running, lw=1.4, color='#333333', ls='--',
-                label=f'{model_short} 5-epoch running mean')
-    ax.plot([dot[0] for dot in dots], [dot[1] for dot in dots], 'o', ms=4.5,
-            color='#c62828', ls='none', label=f'{model_short} kept checkpoint')
-    mean_best, sd = bests.mean(), bests.std(ddof=1)
+def plot_seed_curves(ax, curves, best_points, title, model_name):
+    for seed, (epochs, r2) in enumerate(curves):
+        ax.plot(epochs, r2, lw=0.85, color=SEED_COLORS[seed], alpha=0.8,
+                label=f'{model_name}, random seed {seed}')
+    epoch_count = min(len(r2) for _, r2 in curves)
+    epochs = np.asarray(curves[0][0][:epoch_count], dtype=float)
+    mean = np.asarray([r2[:epoch_count] for _, r2 in curves], dtype=float).mean(axis=0)
+    running = np.convolve(mean, np.ones(RUNNING_MEAN_EPOCHS) / RUNNING_MEAN_EPOCHS, mode='valid')
+    ax.plot(epochs, mean, lw=2.6, color='black', label=f'{model_name} random-seed mean (n=5)')
+    ax.plot(epochs[RUNNING_MEAN_EPOCHS - 1:], running, lw=1.4, color='#333333', ls='--',
+            label=f'{model_name} 5-epoch running mean')
+    ax.plot([epoch for epoch, _ in best_points], [r2 for _, r2 in best_points], 'o', ms=4.5,
+            color='#c62828', ls='none', label=f'{model_name} kept checkpoint')
     ax.set_title(title, fontsize=9.5)
     ax.set_xlabel('training epoch')
     ax.set_xlim(0)
-    return mean_best, sd
 
 
-def val_curves_figure():
+def plot_validation_curves():
     fig, axes = plt.subplots(1, 2, figsize=(8.8, 4.2), sharey=True)
 
-    curves, bests, dots = load('eegnet')
-    mean, sd = bests.mean(), bests.std(ddof=1)
-    curves_panel(axes[0], curves, dots, bests, '#2f5d8a',
-                 '(a) EEGNet, stimulation-off', 'EEGNet', label_runs=True)
+    curves, best_r2, best_points = load_runs('eegnet')
+    mean, sd = best_r2.mean(), best_r2.std(ddof=1)
+    plot_seed_curves(axes[0], curves, best_points, '(a) EEGNet, stimulation-off', 'EEGNet')
     axes[0].set_ylabel('validation R² (150 held-off clean trials)')
 
-    frequency_curves, frequency_bests, frequency_dots = load('eegnet_synthetic_frequencies')
-    curves_panel(axes[1], frequency_curves, frequency_dots, frequency_bests, '#d9772a',
-                 '(b) EEGNet+FA, stimulation-on target', 'EEGNet+FA', label_runs=True)
+    augmented_curves, _, augmented_best_points = load_runs('eegnet_synthetic_frequencies')
+    plot_seed_curves(axes[1], augmented_curves, augmented_best_points,
+                     '(b) EEGNet+FA, stimulation-on target', 'EEGNet+FA')
     axes[1].axhline(mean, color='#2f5d8a', lw=1.1, ls=':',
                     label=f'EEGNet stimulation-off mean ({mean:.3f})')
 
@@ -94,7 +63,6 @@ def val_curves_figure():
         ax.set_xlim(0, 105)
         ax.set_ylim(-0.01, 0.16)
 
-    from matplotlib.lines import Line2D
     handles = [
         Line2D([0], [0], color='#2f5d8a', lw=1.2),
         Line2D([0], [0], color='#d9772a', lw=1.2),
@@ -114,16 +82,17 @@ def val_curves_figure():
     fig.legend(handles, labels, loc='lower center', ncol=3, fontsize=6.2,
                frameon=False, bbox_to_anchor=(0.5, 0.0))
     fig.tight_layout(rect=(0, 0.21, 1, 0.97))
-    fig.savefig(os.path.join(FIGDIR, 'fig_val_curves.png'), dpi=150)
+    fig.savefig(FIGURE_DIR / 'fig_val_curves.png', dpi=150)
     plt.close(fig)
     return mean, sd
 
 
-def synthetic_frequency_curves_figure():
-    curves, bests, dots = load('eegnet_synthetic_frequencies')
+def plot_augmented_curves():
+    curves, best_r2, best_points = load_runs('eegnet_synthetic_frequencies')
+    mean, sd = best_r2.mean(), best_r2.std(ddof=1)
     fig, ax = plt.subplots(figsize=(7.0, 4.0))
-    mean, sd = curves_panel(ax, curves, dots, bests, '#d9772a',
-                            'EEGNet + frequency augmentation: one colour per run', 'EEGNet+FA', label_runs=True)
+    plot_seed_curves(ax, curves, best_points,
+                     'EEGNet + frequency augmentation: one colour per run', 'EEGNet+FA')
     ax.set_ylabel('validation R² (150 held-off trials)')
     ax.fill_between([0, 75], mean - sd, mean + sd, color='#333333', alpha=0.10, lw=0)
     ax.axhline(0.126, color='#2f5d8a', lw=1.2, ls=':')
@@ -133,22 +102,21 @@ def synthetic_frequency_curves_figure():
     fig.legend(handles, labels, loc='lower center', ncol=3, fontsize=6.6,
                frameon=False, bbox_to_anchor=(0.5, 0.0))
     fig.tight_layout(rect=(0, 0.28, 1, 0.94))
-    fig.savefig(os.path.join(FIGDIR, 'fig_synthetic_frequency_curves.png'), dpi=150)
+    fig.savefig(FIGURE_DIR / 'fig_synthetic_frequency_curves.png', dpi=150)
     plt.close(fig)
     return mean, sd
 
 
-def seed_spread_figure():
-    """Best validation R2 of the five random seeds, one group per training arm."""
-    groups = [('EEGNet, stimulation-off', load('eegnet')),
-              ('EEGNet + frequency augmentation', load('eegnet_synthetic_frequencies'))]
+def plot_seed_spread():
+    groups = [('EEGNet, stimulation-off', load_runs('eegnet')[1]),
+              ('EEGNet + frequency augmentation', load_runs('eegnet_synthetic_frequencies')[1])]
     fig, ax = plt.subplots(figsize=(5.2, 3.6))
     offsets = [-0.10, -0.05, 0.0, 0.05, 0.10]
-    for position, (label, (_, bests, _)) in enumerate(groups):
-        ax.plot(position + np.asarray(offsets), bests, 'o', ms=6.5,
+    for position, (label, best_r2) in enumerate(groups):
+        ax.plot(position + np.asarray(offsets), best_r2, 'o', ms=6.5,
                 color='#2f5d8a' if position == 0 else '#d9772a', ls='none',
                 label=f'{label}: individual random seeds')
-        mean, sd = bests.mean(), bests.std(ddof=1)
+        mean, sd = best_r2.mean(), best_r2.std(ddof=1)
         ax.errorbar(position, mean, yerr=sd, fmt='none', ecolor='black',
                     elinewidth=1.4, capsize=6, capthick=1.4, zorder=4)
         ax.hlines(mean, position - 0.18, position + 0.18, color='black', lw=1.8, zorder=4)
@@ -162,12 +130,13 @@ def seed_spread_figure():
     ax.set_title('Random-seed spread of best validation $R^2$', fontsize=10)
     ax.legend(fontsize=6.8, frameon=False, loc='upper right')
     fig.tight_layout()
-    fig.savefig(os.path.join(FIGDIR, 'eegnet_fig_seed_spread.png'), dpi=200)
+    fig.savefig(FIGURE_DIR / 'eegnet_fig_seed_spread.png', dpi=200)
     plt.close(fig)
 
 
 if __name__ == '__main__':
-    m, s = val_curves_figure()
-    tm, ts = synthetic_frequency_curves_figure()
-    seed_spread_figure()
-    print(f'baseline {m:.4f} ± {s:.4f} | frequencies {tm:.4f} ± {ts:.4f}')
+    baseline_mean, baseline_sd = plot_validation_curves()
+    augmented_mean, augmented_sd = plot_augmented_curves()
+    plot_seed_spread()
+    print(f'baseline {baseline_mean:.4f} ± {baseline_sd:.4f} | '
+          f'frequencies {augmented_mean:.4f} ± {augmented_sd:.4f}')

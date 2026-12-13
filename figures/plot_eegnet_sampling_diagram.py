@@ -1,21 +1,16 @@
-"""Generate the compact 4.2.3 sampling/training-run diagram.
+from pathlib import Path
 
-Emits reports/task4_2_sampling.svg: a two-column flow of one training run (stages
-1-7), the seed fan-out, and what each run stores. Sized to fit beside its prose on
-one screen rather than dominating it.
-"""
+ROOT = Path(__file__).resolve().parents[1]
+OUTPUT = ROOT / "reports" / "task4_2_sampling.svg"
 
-import os
-
-ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-OUT = os.path.join(ROOT, "reports", "task4_2_sampling.svg")
-
-W = 660
-COL = 310
+WIDTH = 660
+COLUMN_W = 310
 GAP = 16
 PAD = 12
 BOX_H = 46
-ROW = BOX_H + 16
+ROW_STEP = BOX_H + 16
+TOP = 34
+LEFT_COLUMN_STAGES = 4
 
 COLORS = {
     "data": ("#f3f7ff", "#2f6fdb"),
@@ -26,8 +21,7 @@ COLORS = {
     "score": ("#ffe9e9", "#c62828"),
 }
 
-# (title, note, tag) — first column gets the first ceil(n/2)
-FLOW = [
+STAGES = [
     ("14 stimulation-off sessions", "560 trials, z-scored 1 kHz LFP · (560, 35, 2000)", "data"),
     ("one trial = 40 bins", "velocity targets + missing-kinematics mask · (40, 2)", "data"),
     ("epoch start: new permutation of 560", "default_rng(seed).permutation(560)", "rand"),
@@ -35,6 +29,12 @@ FLOW = [
     ("forward, backward, update", "Muon on matrices, Adam on vectors · 35 steps/epoch", "step"),
     ("score 150 held-out trials", "fixed order, R2 = mean(R2_vx, R2_vy) on valid bins", "val"),
     ("keep best epoch", "stop after 20 epochs without improvement", "val"),
+]
+
+RUN_OUTPUTS = [
+    ("checkpoint", "task4_2_eegnet_seedN.pt", "store"),
+    ("training log", "eegnet_seedN.json, R2 per epoch", "store"),
+    ("70 score rows", "14 sessions x 5 runs, both inputs", "score"),
 ]
 
 STYLE = """<style>
@@ -53,88 +53,75 @@ STYLE = """<style>
 </defs>"""
 
 
-def box(x, y, title, note, tag, w=COL):
-    fill, stroke = COLORS[tag]
-    return (f'<rect x="{x}" y="{y}" width="{w}" height="{BOX_H}" rx="7" fill="{fill}" '
+def draw_box(x, y, title, note, kind, width=COLUMN_W):
+    fill, stroke = COLORS[kind]
+    return (f'<rect x="{x}" y="{y}" width="{width}" height="{BOX_H}" rx="7" fill="{fill}" '
             f'stroke="{stroke}" stroke-width="1.3"/>'
             f'<text x="{x + 10}" y="{y + 18}" class="name">{title}</text>'
             f'<text x="{x + 10}" y="{y + 33}" class="sub">{note}</text>')
 
 
-def arrow_v(x, y1, y2):
+def draw_down_arrow(x, y1, y2):
     return (f'<line x1="{x}" y1="{y1}" x2="{x}" y2="{y2}" class="arrow" '
             f'marker-end="url(#head)"/>')
 
 
-def build():
-    split = 4  # stages in left column
+def build_svg():
     parts = []
-    top0 = 34
-    for i, (title, note, tag) in enumerate(FLOW):
-        col = 0 if i < split else 1
-        row = i if col == 0 else i - split
-        x = PAD + col * (COL + GAP)
-        y = top0 + row * ROW
-        parts.append(box(x, y, title, note, tag))
-        if i:
-            if col == 0 or i != split:
-                px = x + 14
-                parts.append(arrow_v(px, y - ROW + BOX_H + 2, y - 3))
-            else:
-                # serpentine wrap: out the bottom of the left column, across, up the
-                # right edge of the right column, then an arrow into its top box
-                lx = PAD + 14
-                bottom = top0 + split * ROW - 12
-                rx = PAD + 2 * COL + GAP + 8
-                parts.append(f'<path d="M {lx} {top0 + (split - 1) * ROW + BOX_H + 2} '
-                             f'V {bottom} H {rx} V {top0 - 9}" class="arrow" fill="none"/>')
-                parts.append(arrow_v(rx, top0 - 9, y))
+    for index, (title, note, kind) in enumerate(STAGES):
+        column = 0 if index < LEFT_COLUMN_STAGES else 1
+        row = index if column == 0 else index - LEFT_COLUMN_STAGES
+        x = PAD + column * (COLUMN_W + GAP)
+        y = TOP + row * ROW_STEP
+        parts.append(draw_box(x, y, title, note, kind))
+        if index == 0:
+            continue
+        if index != LEFT_COLUMN_STAGES:
+            parts.append(draw_down_arrow(x + 14, y - ROW_STEP + BOX_H + 2, y - 3))
+        else:
+            left_x = PAD + 14
+            bottom = TOP + LEFT_COLUMN_STAGES * ROW_STEP - 12
+            right_x = PAD + 2 * COLUMN_W + GAP + 8
+            parts.append(f'<path d="M {left_x} {TOP + (LEFT_COLUMN_STAGES - 1) * ROW_STEP + BOX_H + 2} '
+                         f'V {bottom} H {right_x} V {TOP - 9}" class="arrow" fill="none"/>')
+            parts.append(draw_down_arrow(right_x, TOP - 9, y))
 
-    ys = top0 + max(split, len(FLOW) - split) * ROW - 16 + BOX_H + 14
-    # seed fan: one line -> five seeds
-    parts.append(f'<text x="{PAD}" y="{ys - 6}" class="note">steps 1 and 2 are fixed; steps '
+    rows = max(LEFT_COLUMN_STAGES, len(STAGES) - LEFT_COLUMN_STAGES)
+    seeds_y = TOP + rows * ROW_STEP - 16 + BOX_H + 14
+    parts.append(f'<text x="{PAD}" y="{seeds_y - 6}" class="note">steps 1 and 2 are fixed; steps '
                  f'3 to 7 repeat once per seed, five runs in total. The ensemble is the mean '
                  f'of the five predictions, not the mean of five scores.</text>')
-    chips = []
-    cx = PAD
-    for k in range(5):
-        chips.append(f'<rect x="{cx}" y="{ys + 4}" width="62" height="24" rx="12" '
+    chip_x = PAD
+    for seed in range(5):
+        parts.append(f'<rect x="{chip_x}" y="{seeds_y + 4}" width="62" height="24" rx="12" '
                      f'fill="#f1e9ff" stroke="#6b46c1" stroke-width="1.1"/>'
-                     f'<text x="{cx + 31}" y="{ys + 20}" class="chip">seed {k}</text>')
-        cx += 70
-    parts.extend(chips)
-    fan_y = ys + 28
-    parts.append(f'<path d="M {PAD + 31} {fan_y + 4} H {cx - 39}" class="arrow" fill="none"/>')
-    parts.append(arrow_v(W / 2, fan_y + 4, fan_y + 14))
+                     f'<text x="{chip_x + 31}" y="{seeds_y + 20}" class="chip">seed {seed}</text>')
+        chip_x += 70
+    fan_y = seeds_y + 28
+    parts.append(f'<path d="M {PAD + 31} {fan_y + 4} H {chip_x - 39}" class="arrow" fill="none"/>')
+    parts.append(draw_down_arrow(WIDTH / 2, fan_y + 4, fan_y + 14))
 
-    oy = fan_y + 18
-    out_w = (W - PAD * 2 - 2 * 10) / 3
-    outs = [
-        ("checkpoint", "task4_2_eegnet_seedN.pt", "store"),
-        ("training log", "eegnet_seedN.json, R2 per epoch", "store"),
-        ("70 score rows", "14 sessions x 5 runs, both inputs", "score"),
-    ]
-    for j, (t, n, tag) in enumerate(outs):
-        x = PAD + j * (out_w + 10)
-        parts.append(box(x, oy, t, n, tag, w=out_w))
+    outputs_y = fan_y + 18
+    output_w = (WIDTH - PAD * 2 - 2 * 10) / 3
+    for index, (title, note, kind) in enumerate(RUN_OUTPUTS):
+        x = PAD + index * (output_w + 10)
+        parts.append(draw_box(x, outputs_y, title, note, kind, width=output_w))
 
-    note_y = oy + BOX_H + 14
+    note_y = outputs_y + BOX_H + 14
     parts.append(f'<text x="{PAD}" y="{note_y}" class="note">R2 = (R2_vx + R2_vy) / 2. '
                  f'Frequencies: a random-phase 3 or 20 Hz sine added to clean training trials '
                  f'(Appendix B); targets unchanged.</text>')
-    total = note_y + 12
-    svg = [
-        f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 {W} {total:.0f}" '
-        f'width="{W}" height="{total:.0f}" '
+    total_height = note_y + 12
+    return "\n".join([
+        f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 {WIDTH} {total_height:.0f}" '
+        f'width="{WIDTH}" height="{total_height:.0f}" '
         f'font-family="-apple-system, Segoe UI, Helvetica, Arial, sans-serif">',
         STYLE,
         f'<text x="{PAD}" y="18" class="head">The CausalEEGNet training pipeline: steps 1 to 7 make one run</text>',
         *parts, "</svg>",
-    ]
-    return "\n".join(svg)
+    ])
 
 
 if __name__ == "__main__":
-    with open(OUT, "w") as fh:
-        fh.write(build())
-    print(OUT)
+    OUTPUT.write_text(build_svg(), encoding="utf-8")
+    print(OUTPUT)

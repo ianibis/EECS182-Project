@@ -1,22 +1,14 @@
-"""Per-model training curves: training loss and validation R2, five random seeds.
-
-One two-panel figure per gradient-trained model, so each decoder section can
-carry its own convergence evidence. Ridge and k-NN have no iterative curve.
-"""
-
 import json
-import os
+from pathlib import Path
 
-import matplotlib
-matplotlib.use('Agg')
 import matplotlib.pyplot as plt
 import numpy as np
 from matplotlib.lines import Line2D
 from matplotlib.patches import Patch
 
-ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-LOGS = os.path.join(ROOT, 'results', 'training_logs')
-FIGDIR = os.path.join(ROOT, 'reports', 'figures')
+ROOT = Path(__file__).resolve().parents[1]
+LOG_DIR = ROOT / 'task4' / 'training_logs'
+FIGURE_DIR = ROOT / 'reports' / 'figures'
 SEEDS = [0, 1, 2, 3, 4]
 
 MODELS = [
@@ -35,41 +27,38 @@ plt.rcParams.update({'font.size': 8, 'axes.titlesize': 9, 'axes.labelsize': 8,
                      'axes.spines.top': False, 'axes.spines.right': False})
 
 
-def load(prefix, key):
+def load_curves(method, metric):
     curves = []
     for seed in SEEDS:
-        with open(os.path.join(LOGS, f'{prefix}_seed{seed}.json')) as handle:
-            log = json.load(handle)['training_log']
+        log = json.loads((LOG_DIR / f'{method}_seed{seed}.json').read_text())['training_log']
         curves.append((np.array([row['epoch'] for row in log], float),
-                       np.array([row[key] for row in log], float)))
+                       np.array([row[metric] for row in log], float)))
     return curves
 
 
-def summarise(curves):
-    n = max(len(values) for _, values in curves)
-    epochs = np.arange(1, n + 1, dtype=float)
-    values = np.full((len(curves), n), np.nan)
-    for index, (_, run_values) in enumerate(curves):
-        values[index, :len(run_values)] = run_values
-    mean = np.nanmean(values, axis=0)
-    count = np.sum(~np.isnan(values), axis=0)
+def summarise_curves(curves):
+    epoch_count = max(len(values) for _, values in curves)
+    epochs = np.arange(1, epoch_count + 1, dtype=float)
+    padded = np.full((len(curves), epoch_count), np.nan)
+    for row, (_, values) in enumerate(curves):
+        padded[row, :len(values)] = values
+    mean = np.nanmean(padded, axis=0)
+    seeds_running = np.sum(~np.isnan(padded), axis=0)
     sd = np.zeros_like(mean)
-    sd[count > 1] = np.nanstd(values[:, count > 1], axis=0, ddof=1)
+    sd[seeds_running > 1] = np.nanstd(padded[:, seeds_running > 1], axis=0, ddof=1)
     return epochs, mean, sd
 
 
-def panel(ax, curves, color, short, ylabel, title, mark_best=False):
-    epochs, mean, sd = summarise(curves)
+def plot_panel(ax, curves, color, ylabel, title, mark_best=False):
+    epochs, mean, sd = summarise_curves(curves)
     for run_epochs, run_values in curves:
         ax.plot(run_epochs, run_values, color=color, lw=0.8, alpha=0.30)
     ax.plot(epochs, mean, color='black', lw=2.0)
     ax.fill_between(epochs, mean - sd, mean + sd, color=color, alpha=0.16, lw=0)
     if mark_best:
-        dots = []
-        for run_epochs, run_values in curves:
-            index = int(np.nanargmax(run_values))
-            dots.append((run_epochs[index], run_values[index]))
-        ax.plot([dot[0] for dot in dots], [dot[1] for dot in dots], 'o', ms=4.4,
+        best = [(run_epochs[np.nanargmax(run_values)], np.nanmax(run_values))
+                for run_epochs, run_values in curves]
+        ax.plot([epoch for epoch, _ in best], [value for _, value in best], 'o', ms=4.4,
                 color='#c62828', ls='none', zorder=4)
         ax.axhline(0, color='black', lw=0.8, ls=':')
     ax.set_title(title, fontsize=9)
@@ -79,25 +68,25 @@ def panel(ax, curves, color, short, ylabel, title, mark_best=False):
     ax.set_xlim(0, epochs[-1])
 
 
-for prefix, filename, title, short, color in MODELS:
+for method, filename, title, short_name, color in MODELS:
     fig, axes = plt.subplots(1, 2, figsize=(10.2, 3.9), facecolor='white')
-    panel(axes[0], load(prefix, 'train_loss'), color, short,
-          'training loss (masked MSE, (cm/s)$^2$)', '(a) training loss')
-    panel(axes[1], load(prefix, 'val_r2'), color, short,
-          'validation $R^2$', '(b) validation $R^2$', mark_best=True)
+    plot_panel(axes[0], load_curves(method, 'train_loss'), color,
+               'training loss (masked MSE, (cm/s)$^2$)', '(a) training loss')
+    plot_panel(axes[1], load_curves(method, 'val_r2'), color,
+               'validation $R^2$', '(b) validation $R^2$', mark_best=True)
     handles = [
         Line2D([0], [0], color=color, lw=0.9, alpha=0.55),
         Line2D([0], [0], color='black', lw=2.0),
         Patch(facecolor=color, alpha=0.16, edgecolor='none'),
+        Line2D([0], [0], color='#c62828', marker='o', ls='none', ms=4.5),
     ]
-    labels = [f'{short}: individual random seeds', f'{short}: random-seed mean',
-              f'{short}: $\\pm1$ SD']
-    handles.append(Line2D([0], [0], color='#c62828', marker='o', ls='none', ms=4.5))
-    labels.append(f'{short}: kept checkpoint')
+    labels = [f'{short_name}: individual random seeds', f'{short_name}: random-seed mean',
+              f'{short_name}: $\\pm1$ SD', f'{short_name}: kept checkpoint']
     fig.legend(handles, labels, loc='lower center', ncol=4, fontsize=7,
                frameon=False, bbox_to_anchor=(0.5, 0.0))
     fig.suptitle(title, fontsize=11, weight='bold')
     fig.tight_layout(rect=[0, 0.14, 1, 0.93])
-    fig.savefig(os.path.join(FIGDIR, filename), dpi=180, facecolor='white')
+    output = FIGURE_DIR / filename
+    fig.savefig(output, dpi=180, facecolor='white')
     plt.close(fig)
-    print('wrote', os.path.join(FIGDIR, filename))
+    print('wrote', output)

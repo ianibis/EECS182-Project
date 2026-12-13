@@ -1,24 +1,13 @@
-"""Plot the GRU width/depth sweep: hidden units against validation R2.
+from pathlib import Path
 
-Reads task4_results/gru_sweep.csv, the twelve settings behind Table 1 of the report
-(hidden 64/128/256 x layers 1/2 x dropout 0/0.2, one seed, three validation days), and
-writes reports/figures/fig_gru_sweep.png. One line per (layers, dropout) pair so the
-width effect is visible without collapsing the other two knobs.
-"""
-
-import os
-
-import matplotlib
-matplotlib.use('Agg')
 import matplotlib.pyplot as plt
 import pandas as pd
 
-ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-SOURCE = os.path.join(ROOT, 'task4_results', 'gru_sweep.csv')
-OUT = os.path.join(ROOT, 'reports', 'figures', 'fig_gru_sweep.png')
+ROOT = Path(__file__).resolve().parents[1]
+SWEEP_CSV = ROOT / 'task4_results' / 'gru_sweep.csv'
+OUTPUT = ROOT / 'reports' / 'figures' / 'fig_gru_sweep.png'
 
 SERIES = [
-    # (layers, dropout, colour, linestyle, marker)
     (1, 0.0, '#2f6fdb', '-', 'o'),
     (1, 0.2, '#2f6fdb', '--', 's'),
     (2, 0.0, '#c62828', '-', '^'),
@@ -37,15 +26,15 @@ plt.rcParams.update({
 
 
 def main():
-    sweep = pd.read_csv(SOURCE)
+    sweep = pd.read_csv(SWEEP_CSV)
     widths = sorted(sweep.hidden.unique())
 
     fig, ax = plt.subplots(figsize=(6.4, 4.4), facecolor='white')
 
-    for layers, dropout, colour, style, marker in SERIES:
-        part = (sweep[(sweep.layers == layers) & (sweep.dropout == dropout)]
-                .sort_values('hidden'))
-        ax.plot(part.hidden, part.val_r2, style, marker=marker, color=colour,
+    for layers, dropout, color, linestyle, marker in SERIES:
+        setting = (sweep[(sweep.layers == layers) & (sweep.dropout == dropout)]
+                   .sort_values('hidden'))
+        ax.plot(setting.hidden, setting.val_r2, linestyle, marker=marker, color=color,
                 markersize=7, linewidth=1.8, markerfacecolor='white',
                 markeredgewidth=1.8,
                 label=f'{layers} layer{"s" if layers > 1 else ""}, dropout {dropout:.1f}')
@@ -67,7 +56,7 @@ def main():
 
     ax.set_xscale('log', base=2)
     ax.set_xticks(widths)
-    ax.set_xticklabels([str(w) for w in widths])
+    ax.set_xticklabels([str(width) for width in widths])
     ax.minorticks_off()
     ax.set_xlabel('GRU hidden units')
     ax.set_ylabel('validation $R^2$ (axis-averaged)')
@@ -84,10 +73,10 @@ def main():
              fontsize=7.0, color='#5c6670', va='bottom', linespacing=1.45)
 
     fig.tight_layout(rect=[0, 0.062, 1, 1])
-    os.makedirs(os.path.dirname(OUT), exist_ok=True)
-    fig.savefig(OUT, dpi=180, facecolor='white')
+    OUTPUT.parent.mkdir(parents=True, exist_ok=True)
+    fig.savefig(OUTPUT, dpi=180, facecolor='white')
     plt.close(fig)
-    print(OUT)
+    print(OUTPUT)
 
 
 if __name__ == '__main__':
