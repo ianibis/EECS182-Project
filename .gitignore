@@ -11,6 +11,7 @@
 # Model checkpoints are large binaries; result CSVs in task3_results/ are committed.
 *.pt
 !data/task5_runs/**/*.pt
+!task4/checkpoints/*.pt
 
 # Course handout (kept locally, not part of the code)
 EECS-182-Project-Overview.pdf
