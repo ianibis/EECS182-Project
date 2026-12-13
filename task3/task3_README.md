@@ -41,6 +41,31 @@ The existing `TASK3_DATA_ROOT` setting is shared by the GRU and MLP. Checkout
 results stay local. Calibration and checkpoint lookups prefer generated
 checkout artifacts before falling back to the archived Box files.
 
+## Public sample verification
+
+Run the commands from the checkout with Python, NumPy, pandas, SciPy, h5py,
+and PyTorch installed. With TASK3_DATA_ROOT unset the scripts discover the
+sample under data/. When selecting a separate data tree, set TASK3_DATA_ROOT
+to its root. Set GRU_CHECKPOINT to the trusted original seed-1 checkpoint.
+Keep the four archived seed peers beside it, or in
+task3_results/gru/ensemble/checkpoints/ in the checkout.
+
+    git lfs pull --include="data/parrm_outputs/parrm_h5/Butters-250520-101021.h5,data/parrm_outputs/parrm_h5/Butters-250530-103648.h5" --exclude=""
+    work=$(mktemp -d)
+    python -B task3/task3_gru_multitask_v1.py --sample --device cpu --epochs 2 --output "$work/train"
+    python -B task3/task3_gru_evaluate.py --sample --device cpu --split val --checkpoint "$GRU_CHECKPOINT" --output "$work/val"
+    python -B task3/task3_gru_evaluate.py --sample --device cpu --split test --checkpoint "$GRU_CHECKPOINT" --output "$work/test"
+
+The training sample has one OFF training day with 40 training trials and
+10 held-out trials, plus one OFF validation day. Archived inference uses
+the saved calibration settings, 20 same-day OFF calibration trials, and
+30 disjoint query trials. Validation has OFF only. Test has two OFF/ON
+recording pairs and scores the recorded, 10×, and PARRM-cleaned ON variants.
+Missing PARRM high-band caches are built in the fresh sample output directory.
+Each command prints comparisons against matching archived session rows with
+the same scored-bin counts. The two training epochs test the training path.
+Use the original checkpoints for published score reproduction.
+
 ## Commands
 
 Run the existing ridge entry points with the same data setting:
