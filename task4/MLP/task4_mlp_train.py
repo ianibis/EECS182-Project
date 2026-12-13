@@ -10,11 +10,12 @@ import torch
 from torch import nn
 from torch.utils.data import DataLoader, TensorDataset
 
-REPO = Path(__file__).resolve().parents[1]
+REPO = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(REPO / 'task3'))
 
 from task3_gru_evaluate import CHECKPOINT, ROOT, gru
 from task3_paths import MLP_RESULTS, feature_root
+import task3_sample as sample_inputs
 from task3_gru_multitask_v1 import auxiliary_targets, multitask_loss
 
 OUTPUT = MLP_RESULTS
@@ -145,6 +146,10 @@ def train(name, batches, profile, args, manifest):
                         (x, target, mask.astype(np.float32), *aux))),
                         batch_size=8, shuffle=True)
     model = WindowMLP(**CONFIG).to(args.device)
+    if args.sample and (x.shape[-1] != 315 or model.lags != 19
+                        or model.features_per_channel != 9
+                        or sum(p.numel() for p in model.parameters()) != 76932):
+        raise ValueError('Sample MLP dimensions differ from the published model')
     optimizer = torch.optim.AdamW(model.parameters(), lr=0.001, weight_decay=0.001)
     best_gain, best_epoch, stale = -np.inf, 0, 0
     history = []
@@ -199,6 +204,8 @@ def train(name, batches, profile, args, manifest):
                     target_columns=['Index_vx_cm', 'Index_vy_cm']),
                output / 'checkpoint.pt')
     print(summary.to_string(index=False), flush=True)
+    if args.sample:
+        sample_inputs.compare_archive(data, OUTPUT / name / 'sessions.csv', ['run', 'session', 'level'])
 
 
 def main():
@@ -212,7 +219,16 @@ def main():
                              'Supply a path or omit the path to use the project checkpoint.')
     parser.add_argument('--output', type=Path,
                         help='Write training results to this directory instead of the default.')
+    parser.add_argument('--sample', action='store_true', help='Train on the available OFF sample')
     args = parser.parse_args()
+    if args.sample:
+        if args.output is None or args.run == 'on' or args.gru_checkpoint is not None:
+            parser.error('--sample requires --output and supports OFF training with a sample-trained profile')
+        args.output = sample_inputs.output_directory(args.output)
+        if args.output.exists():
+            parser.error('--output already exists')
+        args.run = 'off'
+        print('Sample mode uses OFF training and validation only. ON training is skipped.')
     if args.epochs < 1:
         parser.error('--epochs must be positive')
     args.vx_loss_weight = 1.0
@@ -246,6 +262,16 @@ def main():
     if args.run in ('off', 'all'):
         off_train = sessions_for_split(manifest, splits, 'train', off=True)
         off_val = sessions_for_split(manifest, splits, 'val', off=True)
+        if args.sample:
+            off_train = sample_inputs.recorded_sessions(ROOT, paths, off_train, high_path=high_band_path)
+            off_val = sample_inputs.recorded_sessions(ROOT, paths, off_val, high_path=high_band_path)
+            if not off_train or not off_val:
+                raise ValueError('Sample training requires separate OFF training and validation sessions')
+            for session in off_train:
+                sample_inputs.verify_trials(session, paths, splits, training=True)
+            for session in off_val:
+                sample_inputs.verify_trials(session, paths, splits)
+            args.output.mkdir(parents=True)
         batches = {}
         for split, sessions in [('train', off_train), ('val', off_val)]:
             batches.update(read_batches(sessions, 'recorded', split, manifest, splits,

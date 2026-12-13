@@ -1,12 +1,11 @@
 # Archived GRU results
 
-These CSVs were copied from the established Box runs. The five-seed OFF
-mean R² is 0.204977 on validation and 0.197518 on test. The ON comparisons use
-the same-day OFF calibration protocol. The verification files report
-matched scored-bin counts and score changes against the earlier benchmarks.
+Copied from the Box runs. 5-seed mean R² without stimulation: 0.204977 (validation), 0.197518 (test). Calibration uses 20 same-day trials without stimulation.
 
-`training/` contains the seed-1 history and scores, `calibration/` contains
-the two tuning tables, `ensemble/` contains historical OFF scores, and
-`reference/` contains historical ON 1×/10× scores. Validation and test
-outputs are stored separately. See [Task 3](../../task3/task3_README.md)
-for executable commands and data requirements.
+- `training/`: seed-1 history and scores
+- `calibration/`: the two tuning tables
+- `ensemble/`: earlier scores without stimulation
+- `reference/`: earlier 1×/10× scores with stimulation
+- `validation/`, `test/`: `sessions.csv`, `aggregate.csv`, `benchmark.csv` (scored-bin counts and score changes vs earlier benchmarks)
+
+Commands: [task3/task3_README.md](../../task3/task3_README.md).

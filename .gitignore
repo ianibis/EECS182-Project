@@ -11,6 +11,12 @@
 # Model checkpoints are large binaries; result CSVs in task3_results/ are committed.
 *.pt
 !data/task5_runs/**/*.pt
+!task4/checkpoints/*.pt
+!task3_results/gru/sample_weights/task3_gru_multitask_v1_augmented_all_lags19_h64_seed1_seljoint_cd0.1_sw0.2_dw0.2.pt
+!task3_results/gru/sample_weights/task3_gru_ensemble_v1_seed[2345]_epoch7.pt
+!task4_results/MLP/sample_weights/off/checkpoint.pt
+!task4_results/MLP/sample_weights/on_1x/checkpoint.pt
+!task4_results/MLP/sample_weights/on_10x/checkpoint.pt
 
 # Course handout (kept locally, not part of the code)
 EECS-182-Project-Overview.pdf
@@ -44,9 +50,11 @@ task4_2_run/
 /results/
 
 # Local-only dataset notes, superseded by docs/ (also local).
-/Notes.md
-/EECS182_file_map_261117.md
 
 # Task 5: the trial cache, and output made without the full dataset
 /data/task5_cache/
 /data/task5_partial/
+
+# Tasks 3 and 4: output made without the full dataset
+/data/task3_partial/
+/data/task4_partial/

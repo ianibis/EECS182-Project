@@ -1,8 +1,3 @@
-"""Load Butters eACS sessions, trial-aligned LFP, and DeepLabCut kinematics.
-
-Times use the TDT clock. Trial and kinematics bins are 50 ms.
-"""
-
 import json
 import os
 from dataclasses import dataclass, field
@@ -84,7 +79,7 @@ def check_splits(splits, manifest):
     return True
 
 
-def _attr(value):
+def _decode_attr(value):
     if isinstance(value, bytes):
         return value.decode()
     values = np.asarray(value)
@@ -111,11 +106,6 @@ def channel_index(file, channels):
 
 def load_session(session, paths=None, channels='fixed', source='export', reference='none',
                  with_lfp=True, with_artifact=False, manifest=None):
-    """Load exported or PARRM-cleaned LFP and its session metadata.
-
-    No-stimulation sessions always use the export. CAR is applied to the selected
-    channels after loading. PARRM phase uses the fitted envelope peak as zero.
-    """
     paths = paths or Paths()
     manifest = load_manifest(paths) if manifest is None else manifest
     info = manifest.set_index('session').loc[session]
@@ -123,7 +113,7 @@ def load_session(session, paths=None, channels='fixed', source='export', referen
     filename = os.path.join(paths.export_dir, f'{session}.h5')
     with h5py.File(filename, 'r') as file:
         indices, channel_ids = channel_index(file, channels)
-        attrs = {name: _attr(value) for name, value in file.attrs.items()}
+        attrs = {name: _decode_attr(value) for name, value in file.attrs.items()}
         time = file['t'][:]
         stim_on = file['stim/on'][:].astype(bool)
         stim_phase = file['stim/phase'][:]
@@ -164,21 +154,17 @@ def trial_window(sess, pad=1.0):
 
 
 def normalize(sess, pad=1.0, robust=True):
-    """Normalize channels using the task interval; clears cached LMP values.
-
-    The default scale is 1.4826 times the median absolute deviation (MAD).
-    """
     sess.cache.clear()
     start, end = trial_window(sess, pad)
-    i0, i1 = np.searchsorted(sess.t, [start, end])
-    data = sess.lfp[:, i0:i1].astype(np.float64)
+    start_index, end_index = np.searchsorted(sess.t, [start, end])
+    task_lfp = sess.lfp[:, start_index:end_index].astype(np.float64)
 
     if robust:
-        center = np.median(data, axis=1)
-        scale = 1.4826 * np.median(np.abs(data - center[:, None]), axis=1)
+        center = np.median(task_lfp, axis=1)
+        scale = 1.4826 * np.median(np.abs(task_lfp - center[:, None]), axis=1)
     else:
-        center = data.mean(axis=1)
-        scale = data.std(axis=1)
+        center = task_lfp.mean(axis=1)
+        scale = task_lfp.std(axis=1)
 
     scale[scale == 0] = 1.0
     sess.lfp = ((sess.lfp - center[:, None]) / scale[:, None]).astype(np.float32)
@@ -186,14 +172,14 @@ def normalize(sess, pad=1.0, robust=True):
     return sess
 
 
-def _robust_affine(image_xy, screen_xy, rounds=2, k=3.0):
+def _robust_affine(image_xy, screen_xy, rounds=2, n_mads=3.0):
     keep = np.ones(len(image_xy), bool)
     for _ in range(rounds + 1):
         fit = np.linalg.lstsq(image_xy[keep], screen_xy[keep], rcond=None)[0]
         error = np.hypot(*(screen_xy - image_xy @ fit).T)
         median_error = np.median(error[keep])
         mad = np.median(np.abs(error[keep] - median_error))
-        keep = error <= median_error + k * 1.4826 * mad
+        keep = error <= median_error + n_mads * 1.4826 * mad
 
     fit = np.linalg.lstsq(image_xy[keep], screen_xy[keep], rcond=None)[0]
     residual = screen_xy[keep] - image_xy[keep] @ fit
@@ -205,14 +191,6 @@ def _robust_affine(image_xy, screen_xy, rounds=2, k=3.0):
 def fit_touch_calibration(session, kin, paths=None, keypoint=CAL_KEYPOINT, cell_cm=2.0, per_cell=15,
                           max_speed_px=300.0, min_span_cm=6.0, min_cells=5, single_min_span_cm=10.0,
                           single_min_r2=0.92, seed=0, method='any_contact'):
-    """Fit an affine transform from DeepLabCut pixels to screen centimeters.
-
-    Contacts are limited to per_cell samples per screen grid cell. The fit needs
-    at least min_cells cells and min_span_cm on both axes; outliers are rejected
-    using 3-MAD residuals. 'auto' prefers a sufficiently broad, accurate
-    single-contact fit. The default uses all contacts for cross-session scale
-    consistency. Returns None when calibration data are insufficient.
-    """
     paths = paths or Paths()
     filename = os.path.join(paths.export_dir, f'{session}.h5')
     with h5py.File(filename, 'r') as file:
@@ -295,11 +273,6 @@ def fit_touch_calibration(session, kin, paths=None, keypoint=CAL_KEYPOINT, cell_
 
 
 def load_kinematics(session, paths=None, calibrate=True, keypoint=CAL_KEYPOINT):
-    """Read 50 ms kinematics bins, optionally adding screen-cm position and velocity.
-
-    Screen coordinates are set to NaN outside the contact-derived progress
-    range. Calibration results are stored in the DataFrame's attrs.
-    """
     paths = paths or Paths()
     filename = os.path.join(paths.kin_dir, f'{session}_bins50ms.csv')
     if not os.path.exists(filename):
@@ -311,18 +284,18 @@ def load_kinematics(session, paths=None, calibrate=True, keypoint=CAL_KEYPOINT):
     if not calibrate:
         return kin
 
-    cal = fit_touch_calibration(session, kin, paths, keypoint)
-    kin.attrs['calibration'] = cal
-    if cal is None:
+    calibration = fit_touch_calibration(session, kin, paths, keypoint)
+    kin.attrs['calibration'] = calibration
+    if calibration is None:
         for suffix in ('x_cm', 'y_cm', 'vx_cm', 'vy_cm', 'speed_cm'):
             kin[f'{keypoint}_{suffix}'] = np.nan
         return kin
 
-    in_plane = kin[f'{keypoint}_progress'].between(cal['progress_lo'], cal['progress_hi']).to_numpy()
+    in_plane = kin[f'{keypoint}_progress'].between(calibration['progress_lo'], calibration['progress_hi']).to_numpy()
     position_px = kin[[f'{keypoint}_x', f'{keypoint}_y']].to_numpy()
     velocity_px = kin[[f'{keypoint}_vx', f'{keypoint}_vy']].to_numpy()
-    position_cm = position_px @ cal['A'].T + cal['b']
-    velocity_cm = velocity_px @ cal['A'].T
+    position_cm = position_px @ calibration['A'].T + calibration['b']
+    velocity_cm = velocity_px @ calibration['A'].T
     position_cm[~in_plane] = np.nan
     velocity_cm[~in_plane] = np.nan
 
@@ -335,7 +308,6 @@ def load_kinematics(session, paths=None, calibrate=True, keypoint=CAL_KEYPOINT):
 
 
 def calibrate_all(paths=None, out_csv=None, keypoint=CAL_KEYPOINT, sessions=None):
-    """Save a touch-calibration summary for the selected sessions."""
     paths = paths or Paths()
     out_csv = out_csv or os.path.join(paths.export_dir, 'kinematics_calibration.csv')
     if sessions is None:
@@ -348,22 +320,22 @@ def calibrate_all(paths=None, out_csv=None, keypoint=CAL_KEYPOINT, sessions=None
     rows = []
     for session in sessions:
         kin = load_kinematics(session, paths, calibrate=False)
-        cal = None if kin is None else fit_touch_calibration(session, kin, paths, keypoint)
-        row = dict(session=session, has_kinematics=kin is not None, calibrated=cal is not None)
-        if cal:
+        calibration = None if kin is None else fit_touch_calibration(session, kin, paths, keypoint)
+        row = dict(session=session, has_kinematics=kin is not None, calibrated=calibration is not None)
+        if calibration:
             fields = (
                 'method', 'n_points', 'n_cells', 'span_x_cm', 'span_y_cm',
                 'frac_kept', 'r2_x', 'r2_y', 'rmse_x_cm', 'rmse_y_cm',
                 'progress_lo', 'progress_hi', 'cm_per_px'
             )
-            row.update({name: cal[name] for name in fields})
+            row.update({name: calibration[name] for name in fields})
             row.update(
-                a11=cal['A'][0, 0], a12=cal['A'][0, 1],
-                a21=cal['A'][1, 0], a22=cal['A'][1, 1],
-                b1=cal['b'][0], b2=cal['b'][1]
+                a11=calibration['A'][0, 0], a12=calibration['A'][0, 1],
+                a21=calibration['A'][1, 0], a22=calibration['A'][1, 1],
+                b1=calibration['b'][0], b2=calibration['b'][1]
             )
         rows.append(row)
-        print(session, 'calibrated' if cal else 'not calibrated')
+        print(session, 'calibrated' if calibration else 'not calibrated')
 
     summary = pd.DataFrame(rows)
     summary.to_csv(out_csv, index=False)
@@ -371,18 +343,16 @@ def calibrate_all(paths=None, out_csv=None, keypoint=CAL_KEYPOINT, sessions=None
 
 
 def load_templates(session, paths=None):
-    """Read one session's PARRM templates and attributes."""
     paths = paths or Paths()
     filename = os.path.join(paths.parrm_dir, 'template_library.h5')
     with h5py.File(filename, 'r') as file:
         group = file[session]
         templates = {name: group[name][:] for name in group.keys()}
-        templates.update({name: _attr(value) for name, value in group.attrs.items()})
+        templates.update({name: _decode_attr(value) for name, value in group.attrs.items()})
     return templates
 
 
 def lmp(sess, win_s=LMP_WIN_S):
-    """Causal LFP moving average; the first win_s seconds are NaN."""
     key = ('lmp', win_s)
     if key not in sess.cache:
         n_samples = int(round(win_s * sess.fs))
@@ -394,7 +364,6 @@ def lmp(sess, win_s=LMP_WIN_S):
 
 
 def bin_lmp(sess, ids, win_s=LMP_WIN_S, bin_s=BIN_S):
-    """Take the LMP sample immediately before each bin end."""
     values = lmp(sess, win_s)
     indices = np.searchsorted(sess.t, (ids + 1) * bin_s - 0.5 / sess.fs) - 1
     result = np.full((values.shape[0], len(ids)), np.nan, np.float32)
@@ -404,12 +373,10 @@ def bin_lmp(sess, ids, win_s=LMP_WIN_S, bin_s=BIN_S):
 
 
 def bin_ids(t0, t1, bin_s=BIN_S):
-    """Global IDs for bins spanning the half-open interval [t0, t1)."""
     return np.arange(int(np.floor(t0 / bin_s + 1e-9)), int(np.ceil(t1 / bin_s - 1e-9)))
 
 
 def cut_bins(sess, ids, bin_s=BIN_S):
-    """Return LFP as (channels, bins, samples per bin)."""
     samples_per_bin = int(round(bin_s * sess.fs))
     starts = np.searchsorted(sess.t, ids * bin_s - 0.5 / sess.fs)
     result = np.full((sess.lfp.shape[0], len(ids), samples_per_bin), np.nan, np.float32)
@@ -423,11 +390,6 @@ def cut_bins(sess, ids, bin_s=BIN_S):
 def trial_examples(sess, kin=None, align='t_go', pre=0.5, post=1.5, until=None, trials=None,
                    kin_cols=('Index_vx_cm', 'Index_vy_cm'), with_lmp=False, lmp_win_s=LMP_WIN_S,
                    bin_s=BIN_S):
-    """Cut trials on the global 50 ms grid, optionally including LMP and kinematics.
-
-    If until is supplied, trials have variable length; otherwise each has
-    round((pre + post) / bin_s) bins.
-    """
     selected = sess.included if trials is None else sess.trials[sess.trials.trial.isin(trials)]
     examples = []
     for _, trial in selected.iterrows():
@@ -454,7 +416,6 @@ def trial_examples(sess, kin=None, align='t_go', pre=0.5, post=1.5, until=None, 
 
 
 def split_trials(splits, sess, part):
-    """Select included train/val trials or calibration pool/query trials."""
     included = sess.included.trial.astype(int).tolist()
     if part == 'all':
         return included
@@ -483,7 +444,6 @@ def _welch(data, fs, win_s=1.0):
 
 
 def masked_psd(sess, mask, win_s=1.0):
-    """Welch PSD using complete windows within each contiguous True region."""
     edges = np.diff(np.r_[0, mask.astype(np.int8), 0])
     starts = np.flatnonzero(edges == 1)
     ends = np.flatnonzero(edges == -1)
@@ -505,13 +465,12 @@ def masked_psd(sess, mask, win_s=1.0):
 def trial_mask(sess, pad=0.5):
     mask = np.zeros(len(sess.t), bool)
     for _, trial in sess.included.iterrows():
-        i0, i1 = np.searchsorted(sess.t, [trial.t_go - pad, trial.t_reward + pad])
-        mask[i0:i1] = True
+        start_index, end_index = np.searchsorted(sess.t, [trial.t_go - pad, trial.t_reward + pad])
+        mask[start_index:end_index] = True
     return mask
 
 
 def session_spectra(sess, pad=0.5, win_s=1.0):
-    """Compare trial spectra with stimulation-off intervals between trials."""
     in_trials = trial_mask(sess, pad)
     start, end = trial_window(sess, 0.0)
     in_session = (sess.t >= start) & (sess.t <= end)
@@ -525,7 +484,6 @@ def session_spectra(sess, pad=0.5, win_s=1.0):
 
 def plot_on_off_spectra(day_sessions, paths=None, channels='fixed', source='export', fmax=150,
                         out_dir=None, cache=None, reference='none'):
-    """Plot each session's trial PSD against other sessions from the same day."""
     import matplotlib
     matplotlib.use('Agg')
     import matplotlib.pyplot as plt
@@ -539,8 +497,8 @@ def plot_on_off_spectra(day_sessions, paths=None, channels='fixed', source='expo
 
     for session in day_sessions:
         if session not in cache:
-            data = load_session(session, paths, channels, source, reference=reference, manifest=manifest)
-            cache[session] = dict(spec=session_spectra(data), info=data.info)
+            recording = load_session(session, paths, channels, source, reference=reference, manifest=manifest)
+            cache[session] = dict(spec=session_spectra(recording), info=recording.info)
 
     colors = {0: 'k', 3: 'tab:red', 20: 'tab:blue'}
     names = {0: 'OFF', 3: 'ON 3 Hz', 20: 'ON 20 Hz'}
@@ -549,7 +507,7 @@ def plot_on_off_spectra(day_sessions, paths=None, channels='fixed', source='expo
     for session in day_sessions:
         fig, ax = plt.subplots(figsize=(6, 4.2))
         handles = []
-        limits = []
+        ylim_values = []
         order = [session] + [other for other in day_sessions if other != session]
 
         for other in order:
@@ -566,7 +524,7 @@ def plot_on_off_spectra(day_sessions, paths=None, channels='fixed', source='expo
             keep = np.ones(len(frequency), bool)
             for notch_hz in (60, 120, 180):
                 keep &= np.abs(frequency - notch_hz) >= 4
-            limits.append(median_log[keep])
+            ylim_values.append(median_log[keep])
 
             color = colors[int(info.am_freq_hz)]
             is_current = other == session
@@ -589,15 +547,15 @@ def plot_on_off_spectra(day_sessions, paths=None, channels='fixed', source='expo
             keep = np.ones(len(frequency), bool)
             for notch_hz in (60, 120, 180):
                 keep &= np.abs(frequency - notch_hz) >= 4
-            limits.append(rest_log[keep])
+            ylim_values.append(rest_log[keep])
             ax.plot(frequency, 10 ** rest_log, color='0.6', lw=1.2)
             handles.append(Line2D(
                 [], [], color='0.6', lw=1.2,
                 label='between trials, stim off, this session'
             ))
 
-        if limits and any(len(values) for values in limits):
-            all_values = np.concatenate(limits)
+        if ylim_values and any(len(values) for values in ylim_values):
+            all_values = np.concatenate(ylim_values)
             ax.set_ylim(10 ** (all_values.min() - 0.3), 10 ** (all_values.max() + 0.5))
         ax.set_xscale('log')
         ax.set_yscale('log')
@@ -609,7 +567,7 @@ def plot_on_off_spectra(day_sessions, paths=None, channels='fixed', source='expo
         info = cache[session]['info']
         ax.text(0.99, 0.98, f'{session}  {info.condition}',
                 transform=ax.transAxes, ha='right', va='top', fontsize=8)
-        if int(info.stim) == 1 and not any(int(cache[s]['info'].stim) == 0 for s in day_sessions):
+        if int(info.stim) == 1 and not any(int(cache[day_session]['info'].stim) == 0 for day_session in day_sessions):
             ax.text(0.99, 0.92, 'no same-day no-stim session',
                     transform=ax.transAxes, ha='right', va='top', fontsize=7)
         fig.tight_layout()
@@ -623,7 +581,6 @@ def plot_on_off_spectra(day_sessions, paths=None, channels='fixed', source='expo
 
 def plot_all_on_off_spectra(paths=None, channels='fixed', source='export', sessions=None, reference='none',
                             overwrite=False):
-    """Plot daily sessions, skipping days whose figures already exist."""
     paths = paths or Paths()
     manifest = load_manifest(paths)
     if sessions is not None:

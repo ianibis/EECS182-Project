@@ -10,3 +10,4 @@ torch>=2.6,<3
 xgboost==3.4.1
 braindecode==2.0.0
 mne==1.13.2
+peft==0.22.0

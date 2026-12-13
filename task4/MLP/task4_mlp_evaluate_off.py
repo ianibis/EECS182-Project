@@ -6,7 +6,7 @@ from pathlib import Path
 
 import torch
 
-REPO = Path(__file__).resolve().parents[1]
+REPO = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(REPO / 'task3'))
 
 from task3_paths import MLP_RESULTS, mlp_checkpoint
@@ -31,14 +31,20 @@ def main():
     parser.add_argument('--ablation', action='store_true',
                         help='Also score frozen and ridge methods, with and without correction')
     parser.add_argument('--ridge-penalty', type=float, default=0.1)
+    parser.add_argument('--sample', action='store_true', help='Evaluate available matched sample days')
+    parser.add_argument('--output', type=Path, help='Fresh output directory for --sample')
+    parser.add_argument('--archive', type=Path, help='Matching archived sessions.csv for --sample')
     args = parser.parse_args()
+    if args.sample != (args.output is not None) or (args.archive is not None and not args.sample):
+        parser.error('--sample requires --output and is required by --archive')
     if not math.isfinite(args.ridge_penalty) or args.ridge_penalty <= 0:
         parser.error('--ridge-penalty must be finite and positive')
 
     torch.set_num_threads(4)
     evaluate(args.split, args.device, args.ridge_penalty if args.ablation else None,
              runs=('off',), checkpoint=args.checkpoint, calibration=CALIBRATION,
-             compare_gru=args.compare_gru, output_root=MLP_RESULTS / 'off_only')
+             compare_gru=args.compare_gru, output_root=args.output or MLP_RESULTS / 'off_only',
+             sample=args.sample, archive=args.archive)
 
 
 if __name__ == '__main__':

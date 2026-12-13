@@ -1,52 +1,26 @@
 # Task 4: MLP decoder
 
-The MLP uses the same 315 features per bin and fingertip velocity targets
-as the GRU. A shared 48-unit projection feeds a causal 20-bin window into
-a 64-unit hidden layer and a two-axis velocity-residual readout. The
-training objective retains the speed and direction heads. There are
-76,932 parameters per checkpoint.
+Same 315 features per bin and velocity targets as the GRU. A shared 48-unit projection feeds a causal 20-bin window into a 64-unit hidden layer and a two-axis velocity-residual readout, with speed and direction heads in the training loss. 76,932 parameters per checkpoint.
 
-## Run from the repository root
+Run `python -B task4/MLP/task4_mlp_repo_data.py --check --all-models` from the repo root to check the saved MLP checkpoints on the checked-in sample. The [sample guide](../../task3/GRU_MLP_SAMPLE.md) also covers short OFF training and plotting.
+
+The following commands use the full dataset:
 
 ```sh
-python -m pip install -r requirements.txt
-export TASK3_DATA_ROOT="/path/to/Box/project"
+export TASK3_DATA_ROOT=/path/to/full/dataset
 
-python -B task4/task4_mlp_train.py --run all --device cpu
-python -B task4/task4_mlp_evaluate.py --split val
-python -B task4/task4_mlp_evaluate.py --split test
-python -B task4/task4_mlp_evaluate.py --split val --ablation
-python -B task4/task4_mlp_evaluate.py --split test --ablation
-python -B task4/task4_mlp_evaluate_off.py --split val
-python -B task4/task4_mlp_evaluate_off.py --split test
+python -B task4/MLP/task4_mlp_train.py --run all --device cpu
+python -B task4/MLP/task4_mlp_evaluate.py --split val
+python -B task4/MLP/task4_mlp_evaluate.py --split test
+python -B task4/MLP/task4_mlp_evaluate.py --split val --ablation
+python -B task4/MLP/task4_mlp_evaluate.py --split test --ablation
+python -B task4/MLP/task4_mlp_evaluate_off.py --split val
+python -B task4/MLP/task4_mlp_evaluate_off.py --split test
 ```
 
-`task4_mlp_train.py` trains the OFF model and paired real 1× and semi-synthetic
-10× ON models. Use `--run off` or `--run on` to select a subset. Training uses
-the saved splits, AdamW, the archived multitask objective, seed 1 and
-validation-gain early stopping. It computes the sequence-specific behavioral
-profile from training trials by default. To reproduce the archived OFF
-profile exactly, add `--gru-checkpoint`, or pass an explicit checkpoint path
-after that flag. MLP weights initialize independently.
+- `task4_mlp_train.py` trains the model without stimulation and paired recorded 1× and semi-synthetic 10× models with stimulation (`--run off` / `--run on` for a subset). It uses the saved splits, AdamW, the archived multitask loss, seed 1, and early stopping on validation gain. Add `--gru-checkpoint [path]` to reproduce the archived behavioral profile exactly.
+- `task4_mlp_evaluate.py` reads three MLP checkpoints and needs the GRU comparator CSVs: run the Task 3 GRU evaluator first. `task4_mlp_evaluate_off.py` needs only the checkpoint trained without stimulation; `--compare-gru` adds the GRU comparison.
+- Both evaluators calibrate on 20 same-day trials without stimulation and score 30 disjoint query trials per session. This differs from the Task 4.1 draws.
+- `--ablation` scores frozen, ridge-readout and fully fine-tuned models, each with and without the time correction fitted without stimulation. Missing PARRM-cleaned high-band features: run the GRU evaluator first to cache them.
 
-`task4_mlp_evaluate.py` reads three MLP checkpoints. Run the Task 3 GRU
-evaluator first to generate the local GRU comparator CSVs, or supply the
-existing Box GRU result tree. `task4_mlp_evaluate_off.py` needs only the OFF
-checkpoint. It uses fixed calibration settings and includes the GRU CSV
-comparison only with `--compare-gru`. Both scripts use 20 same-day OFF
-calibration trials and 30 disjoint query trials per session. Task 4.1's ON
-calibration draws are separate from these commands.
-
-The standard run reports full fine-tuning with OFF-fitted time correction.
-`--ablation` scores frozen, ridge-readout, and full fine-tuned models with
-and without that correction. Inputs are the held-out OFF, recorded 1× ON,
-semi-synthetic 10× ON, and PARRM-cleaned original ON features. When cleaned
-high-band features are missing, run the GRU evaluator first to generate
-a local cache. See the [file map](../EECS182_file_map_261117.md).
-
-Training CSVs and checkpoints go to `task4_results/mlp/{off,on_1x,on_10x}/`.
-Evaluation writes `sessions.csv` and `aggregate.csv` within validation and
-test subdirectories. Ablation and OFF-only results have separate
-subdirectories. The archived OFF-trained MLP scores 0.186438 on validation
-OFF queries and 0.206771 on test OFF queries. Compare new scores with the
-archived CSVs before replacing any published results.
+Output: training to `task4_results/MLP/{off,on_1x,on_10x}/`; evaluation writes `sessions.csv` and `aggregate.csv` per split. The archived model trained without stimulation scores R² 0.186438 (validation) and 0.206771 (test); compare before replacing published results.

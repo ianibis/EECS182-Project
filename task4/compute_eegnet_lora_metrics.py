@@ -90,37 +90,9 @@ def summarize(table):
 
 
 def configure_data_paths(U, root, amp10_dir=None):
-    """Use external recordings without modifying shared Task 4 or Task 3 code."""
-    if root is not None:
-        root = Path(root).expanduser().resolve()
-        candidates = [
-            root,
-            root / "data",
-        ]
-        base = next((p for p in candidates if (p / "export_outputs/h5_export_outputs").is_dir()), None)
-        if base is not None:
-            export_dir = base / "export_outputs/h5_export_outputs"
-            trial_dir = base / "export_outputs/trials"
-            kin_dir = base / "kinematics_v3/bins50ms"
-        else:
-            base = next((p for p in candidates if (p / "exports/export_h5_LFPs").is_dir()), None)
-            if base is None:
-                raise FileNotFoundError(f"No recorded export directory under {root}")
-            export_dir = base / "exports/export_h5_LFPs"
-            trial_dir = base / "exports/export_trials"
-            kin_dir = base / "kinematics_bins50ms/bins50ms"
-        for p in (export_dir, trial_dir, kin_dir):
-            if not p.is_dir():
-                raise FileNotFoundError(f"Required data directory missing: {p}")
-        U.LOADER_PATHS = U.lab_loader.Paths(root=str(base), export_dir=str(export_dir),
-                                             trial_dir=str(trial_dir), kin_dir=str(kin_dir))
-        if amp10_dir is None:
-            options = [p / suffix for p in (base, root)
-                       for suffix in ("semisynthetic/parrm_amp10/h5_export_outputs",
-                                      "semi_synthetic/parrm_amp10/h5_export_outputs")]
-            amp10_dir = next((p for p in options if p.is_dir()), options[0])
-    if amp10_dir is not None:
-        U.SEMISYNTHETIC_EXPORT_DIR = str(Path(amp10_dir).expanduser().resolve())
+    """Use the recordings under `root`; by default, the ones utils.py found."""
+    if root is not None or amp10_dir is not None:
+        U.use_recordings(root, amp10_dir)
     print(f"Recorded H5: {U.LOADER_PATHS.export_dir}", flush=True)
     print(f"Trials: {U.LOADER_PATHS.trial_dir}", flush=True)
     print(f"Kinematics: {U.LOADER_PATHS.kin_dir}", flush=True)

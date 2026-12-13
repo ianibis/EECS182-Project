@@ -1,74 +1,83 @@
 # Task 4
 
-Self-contained directory containing shared utilities, three sub-task notebooks, and local output folders (`checkpoints/`, `training_logs/`, `figures/`); CSVs land in the
-repository-level `task4_results/`.
+Results go to `task4_results/`.
 
-```text
-task4/
-  README.md                    documentation
-  utils.py                     loaders, metrics, training loop, sampler, statistics
-  task4_1_draws.ipynb          4.1 calibration draws
-  task4_2_eegnet.ipynb         4.2 EEGNet decoder; MLP/GRU/EEGNet definitions
-  task4_3_parrm_ridge.ipynb    4.3 PARRM + ridge refit; ridge/kNN definitions
-```
+| File | Does |
+|---|---|
+| `utils.py` | loaders, metrics, training loop, draws, statistics |
+| `task4_1_draws.ipynb` | 4.1 calibration draws |
+| `task4_2_eegnet.ipynb` | 4.2 EEGNet; MLP, GRU, EEGNet classes |
+| `task4_3_parrm_ridge.ipynb` | 4.3 PARRM + ridge refit; ridge, k-NN classes |
+| `task4_4_eegnet_lora.py` | 4.4 LoRA recalibration |
+| `task4_5_eegnet_dora.py` | 4.5 DoRA recalibration |
+| `compute_eegnet_lora_metrics.py` | Pearson r and RMSE of the LoRA runs |
+| `task4_repo_data.py` | check of the saved models on the repo's data |
+| `checkpoints/` | EEGNet (5 seeds, plain and synthetic frequencies), LoRA/DoRA adapters (k = 20), ridge/MLP/GRU used by figures |
+| `training_logs/` | EEGNet, GRU, MLP, LoRA, DoRA training curves |
+| `MLP/` | MLP decoder ([README](MLP/README.md)) |
 
-Model classes (`MLPRegressor`, `GRURegressor`, `CausalEEGNet` in 4.2; `RidgeRegressor`, `KNNRegressor` in 4.3) are defined in notebook cells tagged `MODELS:`. `utils.py` executes these cells so downstream scripts (`kaggle/train_task4_2.py`, `kaggle/train_gru.py`, figure scripts) import directly from `utils`.
+Model classes live in notebook cells tagged `MODELS:`. `utils.py` executes those cells, so scripts import them from `utils`.
 
-## Setup & Execution
-
-Run from the repository root (`utils.py` resolves paths relative to the root):
-
-```bash
-python3 -m venv .venv
-.venv/bin/pip install -r requirements.txt
-jupyter lab task4/
-```
-
-To regenerate the 10x semi-synthetic evaluation HDF5 files:
+## Check the saved models
 
 ```bash
-.venv/bin/python semisynthetic/EECS182_make_semisynthetic_h5.py --root data --split val-test --h5-only
+.venv/bin/python task4/task4_repo_data.py --check
 ```
 
-To run the GRU sweep and 5-seed ensemble (requires `data/features/export_none/`):
+Scores the saved models on `Butters-250520-101021` (3 Hz) and `Butters-250530-103648` (20 Hz), compares every R² with the saved value, and prints `PASS` or `FAIL`. CPU: 90 s; all 106 scores match within 2 × 10⁻⁶. Output: `data/task4_partial/` (gitignored).
+
+| Model | Checked per session |
+|---|---|
+| EEGNet (4.2) | 5 seeds + ensemble, recorded and 10× |
+| EEGNet + synthetic frequencies (4.2.6) | 5 seeds, recorded |
+| LoRA (4.4), k = 20 | 5 adapters + ensemble, recorded and 10× |
+| DoRA (4.5), k = 20 | same, matched and paper settings |
+
+Can't check: the 14-session averages, retraining (EEGNet trained on 14 sessions without stimulation; LoRA selected on 28 training sessions with stimulation), or k = 2, 5, 10 (only k = 20 adapters were saved). `compute_eegnet_lora_metrics.py` re-runs the adaptation, but results depend on the environment: on CPU (PyTorch 2.15, PEFT 0.22) the first k = 2 score differs from the saved Colab L4 run by 0.019 R².
+
+`utils.py` looks for recordings in `TASK3_DATA_ROOT`, then `data/exports/`, then `data/export_outputs/` (the 6 committed sessions). With the full dataset the check covers all 14 test sessions.
+
+## Full dataset
 
 ```bash
-python kaggle/train_gru.py
+.venv/bin/pip install jupyterlab
+export TASK3_DATA_ROOT=/path/to/full/dataset
+.venv/bin/jupyter lab task4/
 ```
 
-## Data Layout & Inputs
+Run from the repo root.
 
-- **Cached features:** `(n_bins, 2800)` per 50 ms bin (`35 channels × 8 features × 10 lags`) or `(n_trials, 40, 2800)` per trial. Used by Ridge, kNN, MLP (bin-level), and GRU (40-step sequence).
-- **LFP:** `(n_trials, 35, 2000)` per trial (`35 channels × 2000 samples` at 1 kHz). Used by CausalEEGNet.
-- **Targets:** `(n_bins, 2)` or `(n_trials, 40, 2)` representing `(Index_vx, Index_vy)`.
-- **Sessions:** `STIMULATION_ON` sessions pair with same-day `STIMULATION_OFF` control sessions via `splits.json` (`off_reference`), scored under `r2_off_*`.
+- 10× semi-synthetic HDF5: `.venv/bin/python semisynthetic/EECS182_make_semisynthetic_h5.py --root data --split val-test --h5-only`
+- GRU sweep and 5-seed ensemble (needs `data/features/export_none/`): `python kaggle/train_gru.py`
+- LoRA and DoRA ran on a Colab GPU. Commands are in each script's header; `check` tests the setup first.
 
-| Input | Source | Usage |
+## Inputs
+
+| Input | Shape | Used by |
 |---|---|---|
-| Recorded | `data/export_outputs/h5_export_outputs/` | 4.2, 4.3, GRU baseline |
-| PARRM-cleaned | `data/features/parrm_none/` | 4.3, 4.2.10 evaluation |
-| Semi-synthetic 10x | `data/semi_synthetic/parrm_amp10/h5_export_outputs/` (`lfp + 9 × parrm_artifact`) | 4.2.10 evaluation only |
-| Synthetic frequency augmentation | `utils.add_synthetic_frequencies` (in-memory sine addition) | 4.2.6 training only |
+| Features (35 channels × 8 features × 10 lags) | `(n_bins, 2800)` or `(n_trials, 40, 2800)` | ridge, k-NN, MLP, GRU |
+| LFP, 1 kHz | `(n_trials, 35, 2000)` | EEGNet |
+| Targets `(Index_vx, Index_vy)` | `(n_bins, 2)` or `(n_trials, 40, 2)` | all |
+
+Each session with stimulation pairs with a same-day session without stimulation via `splits.json` (`off_reference`), scored as `r2_off_*`.
+
+| Source | Path | Used by |
+|---|---|---|
+| Recorded | `data/export_outputs/h5_export_outputs/` | 4.2, 4.3, GRU |
+| PARRM-cleaned | `data/features/parrm_none/` | 4.3, 4.2.10 |
+| 10× semi-synthetic (`lfp + 9 × parrm_artifact`) | `data/semisynthetic/parrm_amp10/h5_export_outputs/` (2 committed) or `data/semi_synthetic/` (generated) | 4.2.10, LoRA/DoRA 10× arm |
+| Synthetic frequencies | `utils.add_synthetic_frequencies` (in memory) | 4.2.6 training |
 
 ## Sub-tasks
 
-### 4.1 Calibration Draws (`task4_1_draws.ipynb`)
-- Calls `utils.build_draws` to generate `task4_results/draws.json` (v3, `query_definition = "fixed"`).
-- For each of the 14 test ON sessions, samples non-nested calibration draws of size $k \in \{2, 5, 10\}$ (10 draws each) and $k = 20$ (1 full-pool draw) from the 20-trial pool (blocks 1–2), totaling 434 partitions.
-- Evaluates all draws against a fixed 30-trial query (blocks 3–5); normalizes features using calibration trials only. Controls evaluate all 50 OFF trials.
+**4.1 draws.** `utils.build_draws` writes `task4_results/draws.json`. For each of the 14 test sessions with stimulation: 10 draws each of k = 2, 5, 10 and one k = 20 draw from the 20-trial pool (blocks 1–2), 434 partitions in all. Every draw is scored on the fixed 30-trial query (blocks 3–5). Features are normalized with the calibration trials only. Controls use all 50 trials of the session without stimulation.
 
-### 4.2 EEGNet Decoder (`task4_2_eegnet.ipynb`)
-- **CausalEEGNet:** Rebuilds braindecode `EEGNet` with explicit left-only padding for causality, `channel_count=35`, `samples=2000`, `outputs=2`, and `final_conv_length=1`. `pool_first × pool_second` must equal 50 to map 2000 samples to 40 bins.
-- **Training:** Trains on OFF trials for 5 seeds using Muon (weight matrices, `LR=0.02`) and Adam (vectors, `LR=1e-3`) with NaN-masked MSE (`U.masked_mse`) and early stopping on validation $R^2$ (`MAX_EPOCHS=200`, `PATIENCE=20`, `MIN_DELTA=1e-4`).
-- **4.2.10 Amp10 Evaluation:** Evaluates saved 4.2.5/4.2.6 checkpoints without retraining across `recorded`, `amp10`, `parrm_recorded`, and `parrm_amp10_reuse` arms. Re-estimating PARRM removes the amplified artifact; reusing the 1x template leaves 8x residual artifact.
+**4.2 EEGNet.** `CausalEEGNet` is braindecode `EEGNet` with left-only padding: 35 channels, 2000 samples, 2 outputs, `final_conv_length=1`; `pool_first × pool_second = 50` maps 2000 samples to 40 bins. 5 seeds, trained without stimulation, Muon (matrices, lr 0.02) + Adam (vectors, lr 1e-3), NaN-masked MSE, early stopping on validation R² (200 epochs max, patience 20, delta 1e-4). 4.2.10 scores the saved checkpoints on the `recorded`, `amp10`, `parrm_recorded` and `parrm_amp10_reuse` arms. Re-estimating PARRM removes the amplified artifact; reusing the 1× template leaves an 8× residual.
 
-### 4.3 PARRM + Ridge Refit (`task4_3_parrm_ridge.ipynb`)
-- Uses `task3/task3_common.py` (`C.ridge_path`, `C.LAMBDAS`, `C.CLIP_Z = ±10`).
-- Selects a single ridge penalty on ON validation sessions and refits on the $k$ calibration trials of each draw for raw and PARRM-cleaned features.
+**4.3 PARRM + ridge.** Uses `task3/task3_common.py` (`ridge_path`, `LAMBDAS`, `CLIP_Z = ±10`). One ridge penalty is chosen on the validation sessions with stimulation, then refit on each draw's k trials, for raw and PARRM-cleaned features.
 
-## Key Outputs (`task4_results/`)
+**4.4 LoRA.** PEFT LoRA on the three ungrouped convolutions (temporal, separable pointwise, classifier) of each 4.2 checkpoint, `lora_alpha = 2 × rank`, B starts at zero so k = 0 is the plain EEGNet. Base weights frozen, BatchNorm in eval mode, Adam lr 1e-3, full batch, masked MSE. Seed s adapts checkpoint s; the 5 are also ensembled. Rank ∈ {2, 4, 8} and epochs ∈ {25, 50, 100, 200} were chosen on the 28 training-day sessions with stimulation: rank 8, 50 epochs, 4,464 parameters (`task4_4_lora_choice.json`). Arms: `--arm recorded` (default), `--arm amp10`. Subcommands: `bundle`, `check`, `select`, `test`, `finalize`. Adapters: `checkpoints/lora/`.
 
-- **Draws:** `draws.json`, `task4_1_draws_summary.csv`
-- **EEGNet:** `task4_2_eegnet_off.csv`, `task4_2_seeds.csv`, `task4_2_vs_ridge.csv`, `task4_2_eegnet_amp10.csv`, `task4_2_amp10_summary.csv`, `amp10_noise_variance.csv`, `amp10_noise_summary.csv`
-- **GRU & Ridge:** `gru_sweep.csv`, `task4_gru_final.csv`, `task4_gru_final_seeds.csv`, `task4_3_parrm_ridge.csv`, `task4_3_summary.csv`
-- **Cross-model & Audits:** `decoder_comparison.csv`, `decoder_paired.csv`, `checkpoint_audit.csv`, `artifact_severity.csv`
+**4.5 DoRA.** Same runs with `LoraConfig(use_dora=True)` (+26 magnitude parameters), no new selection. `--setting matched` (default): rank 8, 50 epochs, lr 1e-3. `--setting paper`: rank 4, lr 5e-4. Subcommands: `bundle`, `check`, `test`, `finalize`. Adapters: `checkpoints/dora/`.
+
+`compute_eegnet_lora_metrics.py --check-k20` compares the saved k = 20 adapters of the first session with the saved scores; `--archived-only` recovers metrics that need no new adaptation.
