@@ -11,7 +11,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 import EECS182_NHP_data_loader as loader
 
-OUT = ROOT / 'reports' / 'figures' / 'causal_convolution.png'
+OUT = ROOT / 'figures' / 'output' / 'causal_convolution.png'
 SESSION = 'Butters-250520-095355'
 KERNEL = 500      # samples at 1 kHz
 TRIAL_SAMPLES = 2000
@@ -26,7 +26,8 @@ def load_trial():
         trial_dir=str(data / 'export_outputs' / 'trials'),
         kin_dir=str(data / 'kinematics_v3' / 'bins50ms'),
     )
-    session = loader.load_session(SESSION, paths, channels='fixed')
+    manifest = loader.load_manifest(paths, str(ROOT / 'EECS182_data_manifest.csv'))
+    session = loader.load_session(SESSION, paths, channels='fixed', manifest=manifest)
     loader.normalize(session)
     trial = session.included.iloc[0]
     start = np.searchsorted(session.t, trial.t_go - 0.5)

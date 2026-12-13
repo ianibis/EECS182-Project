@@ -2,7 +2,7 @@ import math
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
-OUTPUT = ROOT / "reports" / "eegnet_block_diagram.svg"
+OUTPUT = ROOT / "figures" / "output" / "eegnet_block_diagram.svg"
 
 CHANNELS, SAMPLES, BINS, VELOCITY_AXES = 35, 2000, 40, 2
 FIRST_POOL = 2

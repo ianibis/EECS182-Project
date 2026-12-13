@@ -13,7 +13,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 from task4 import utils
 
-OUT = ROOT / 'reports' / 'baselines' / 'diagnostics'
+OUT = ROOT / 'figures' / 'output' / 'diagnostics'
 CHECKPOINTS = ROOT / 'task4' / 'checkpoints'
 SESSION = 'Butters-250616-102124'
 METHODS = ['Ridge', 'KNN', 'MLP', 'GRU', 'EEGNet']

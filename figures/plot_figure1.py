@@ -15,7 +15,7 @@ import numpy as np
 ROOT = Path(__file__).resolve().parents[1]
 BRAIN_IMAGE = ROOT / "figures" / "assets" / "brain_setup_cropped.png"
 TRACES_IMAGE = ROOT / "figures" / "assets" / "figure1_on_traces_crop.png"
-OUTPUT_DIR = ROOT / "reports" / "figures"
+OUTPUT_DIR = ROOT / "figures" / "output"
 WIDTH, HEIGHT, DPI = 5.5, 3.86, 600
 
 INK = "#17282e"

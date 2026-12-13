@@ -1,7 +1,7 @@
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
-OUTPUT = ROOT / "reports" / "task4_2_sampling.svg"
+OUTPUT = ROOT / "figures" / "output" / "task4_2_sampling.svg"
 
 WIDTH = 660
 COLUMN_W = 310

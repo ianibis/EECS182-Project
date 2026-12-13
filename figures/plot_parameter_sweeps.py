@@ -132,7 +132,7 @@ fig.text(0.5, 0.008,
          'PARRM and raw OFF curves overlap.',
          ha='center', va='bottom', fontsize=7.5, color='#5c6670')
 fig.tight_layout(rect=[0, 0.16, 1, 0.95])
-fig.savefig(ROOT / 'reports' / 'figures' / 'fig_ridge_mu_sweep.png', dpi=180, facecolor='white')
+fig.savefig(ROOT / 'figures' / 'output' / 'fig_ridge_mu_sweep.png', dpi=180, facecolor='white')
 plt.close(fig)
 
 fig, axes = plt.subplots(1, 2, figsize=(9.2, 3.9), facecolor='white')
@@ -146,7 +146,7 @@ fig.text(0.5, 0.008,
          'Selection uses mean validation R2; the dotted line is k = 200 for the OFF bank.',
          ha='center', va='bottom', fontsize=7.5, color='#5c6670')
 fig.tight_layout(rect=[0, 0.16, 1, 0.95])
-fig.savefig(ROOT / 'reports' / 'figures' / 'fig_knn_neighbor_sweep.png', dpi=180, facecolor='white')
+fig.savefig(ROOT / 'figures' / 'output' / 'fig_knn_neighbor_sweep.png', dpi=180, facecolor='white')
 plt.close(fig)
 
 fig, axes = plt.subplots(2, 2, figsize=(11.5, 7.8), facecolor='white')
@@ -160,9 +160,9 @@ axes[0, 0].legend(fontsize=5.6, frameon=True, framealpha=0.9, loc='upper left')
 axes[1, 0].legend(fontsize=5.6, frameon=True, framealpha=0.9, loc='upper left')
 fig.suptitle('Hyperparameter sweeps: Ridge and k-NN', fontsize=14, weight='bold')
 fig.tight_layout(rect=[0, 0.04, 1, 0.95])
-fig.savefig(ROOT / 'reports' / 'fig_parameter_sweeps.png', dpi=180, facecolor='white')
+fig.savefig(ROOT / 'figures' / 'output' / 'fig_parameter_sweeps.png', dpi=180, facecolor='white')
 plt.close(fig)
 
-print('wrote reports/figures/fig_ridge_mu_sweep.png')
-print('wrote reports/figures/fig_knn_neighbor_sweep.png')
-print('wrote reports/fig_parameter_sweeps.png')
+print('wrote figures/output/fig_ridge_mu_sweep.png')
+print('wrote figures/output/fig_knn_neighbor_sweep.png')
+print('wrote figures/output/fig_parameter_sweeps.png')

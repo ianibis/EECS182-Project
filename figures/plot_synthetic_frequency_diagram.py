@@ -11,7 +11,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 from task4 import utils
 
-OUT = ROOT / "reports" / "figures"
+OUT = ROOT / "figures" / "output"
 OUT.mkdir(parents=True, exist_ok=True)
 
 plt.rcParams.update(

@@ -14,7 +14,7 @@ from matplotlib.ticker import MaxNLocator
 
 ROOT = Path(__file__).resolve().parents[1]
 SOURCE_DIR = ROOT / "figures" / "source_data"
-OUTPUT_DIR = ROOT / "reports" / "figures"
+OUTPUT_DIR = ROOT / "figures" / "output"
 
 QUERY_INPUTS = ("recorded_on", "parrm_amp10")
 ROW_LABELS = ("Recorded stimulation", "10× artifact")

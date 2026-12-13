@@ -13,9 +13,9 @@ from task4 import utils  # noqa: E402
 
 SPLITS_PATH = ROOT / "splits.json"
 MANIFEST_PATH = ROOT / "EECS182_data_manifest.csv"
-TRIALS_DIR = ROOT / "data" / "export_outputs" / "trials"
-SVG_PATH = ROOT / "reports" / "data_pipeline.svg"
-TEX_PATH = ROOT / "reports" / "data_pipeline_table.tex"
+TRIALS_DIR = Path(utils.LOADER_PATHS.trial_dir)
+SVG_PATH = ROOT / "figures" / "output" / "data_pipeline.svg"
+TEX_PATH = ROOT / "figures" / "output" / "data_pipeline_table.tex"
 
 # Window-model batch size quoted by the figure; task4/utils.py dropped WINDOW_BATCH_SIZE in
 # 1b0044f and now trains every model in trial batches of TRIAL_BATCH_SIZE.

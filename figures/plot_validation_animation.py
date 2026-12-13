@@ -116,14 +116,14 @@ def save_animation():
 
     animation = FuncAnimation(fig, update, frames=len(frames), interval=120, blit=False)
     update(20)
-    fig.savefig(ROOT / 'reports' / 'fig1_linear_regression_validation.png', dpi=180, facecolor='white')
-    animation.save(ROOT / 'reports' / 'fig1_linear_regression_validation.gif', writer=PillowWriter(fps=8),
+    fig.savefig(ROOT / 'figures' / 'output' / 'fig1_linear_regression_validation.png', dpi=180, facecolor='white')
+    animation.save(ROOT / 'figures' / 'output' / 'fig1_linear_regression_validation.gif', writer=PillowWriter(fps=8),
                    dpi=110)
     plt.close(fig)
-    print('wrote reports/fig1_linear_regression_validation.gif')
-    print('wrote reports/fig1_linear_regression_validation.png')
+    print('wrote figures/output/fig1_linear_regression_validation.gif')
+    print('wrote figures/output/fig1_linear_regression_validation.png')
 
 
 if __name__ == '__main__':
-    (ROOT / 'reports').mkdir(exist_ok=True)
+    (ROOT / 'figures' / 'output').mkdir(parents=True, exist_ok=True)
     save_animation()

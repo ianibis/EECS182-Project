@@ -5,8 +5,8 @@ import subprocess
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
-SVG_PATH = ROOT / "reports" / "gru_block_diagram.svg"
-PDF_PATH = ROOT / "reports" / "figures" / "gru_block_diagram.pdf"
+SVG_PATH = ROOT / "figures" / "output" / "gru_block_diagram.svg"
+PDF_PATH = ROOT / "figures" / "output" / "gru_block_diagram.pdf"
 
 FEATURE_COUNT, HIDDEN_SIZE, OUTPUT_SIZE = 280, 256, 2
 

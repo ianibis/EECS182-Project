@@ -8,7 +8,7 @@ from matplotlib.patches import Patch
 
 ROOT = Path(__file__).resolve().parents[1]
 LOG_DIR = ROOT / 'task4' / 'training_logs'
-OUTPUT = ROOT / 'reports' / 'figures' / 'fig_validation_r2.png'
+OUTPUT = ROOT / 'figures' / 'output' / 'fig_validation_r2.png'
 SEEDS = [0, 1, 2, 3, 4]
 
 MODELS = [

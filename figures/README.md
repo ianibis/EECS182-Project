@@ -1,27 +1,43 @@
-# Main paper figures
-
-The scripts in this folder draw Figures 1 to 5 of the paper from saved tables and two image files. They do not run any model. **The tables and images are not in the repository, so the figures cannot be drawn from a clone.**
-
-With those files in place, run from the repository root. The figures are written to this folder:
+# Figures
 
 ```bash
-python -m pip install numpy pandas matplotlib pillow
-for n in 1 2 3 4 5; do python figures/plot_figure${n}.py; done
+.venv/bin/python figures/make_all.py
 ```
 
-Figure 1 checks the repository README, splits and final setting. Copy the original raster assets into `figures/assets/`:
-- `brain_setup_cropped.png`
-- `figure1_on_traces_crop.png`
+Runs every `plot_*.py` from the repo root and writes to `figures/output/`. Reruns are byte-identical (PDFs carry no timestamp). Full = needs the full dataset (`TASK3_DATA_ROOT`, or all 70 sessions in `data/export_outputs/`); others run on a clone.
 
-Figures 2–5 use the original analysis-generated source tables, not substitute scores from other experiments. Copy these files from the original figure output directories into `figures/source_data/` (or specify `--source-dir` separately for each script):
+| Script | Output | Inputs | Full |
+|---|---|---|---|
+| `plot_model_diagram.py` | `model_pipeline.png`, `input_visualisation.png` | committed session `250522-095740` | |
+| `plot_causal_convolution_diagram.py` | `causal_convolution.png` | committed session `250520-095355` | |
+| `plot_synthetic_frequency_diagram.py` | `synthetic_frequency_augmentation.{png,pdf}` | committed sessions | |
+| `plot_model_architectures.py` | `fig1_linear_regression.png` | `task4/checkpoints/ridge_raw.npz` | |
+| `plot_validation_animation.py` | `fig1_linear_regression_validation.{png,gif}` | `task4/checkpoints/ridge_raw.npz` | |
+| `plot_eegnet_block_diagram.py` | `eegnet_block_diagram.svg` | none | |
+| `plot_eegnet_sampling_diagram.py` | `task4_2_sampling.svg` | none | |
+| `plot_gru_block_diagram.py` | `gru_block_diagram.{svg,pdf}` | none; PDF needs `rsvg-convert` | |
+| `plot_seed_curves.py` | `fig_val_curves.png`, `eegnet_fig_seed_spread.png`, `fig_synthetic_frequency_curves.png` | `task4/training_logs/` | |
+| `plot_per_model_curves.py` | `fig_curves_{eegnet,eegnet_fa,gru,mlp}.png` | `task4/training_logs/` | |
+| `plot_training_loss.py` | `fig_training_loss.png` | `task4/training_logs/` | |
+| `plot_validation_r2.py` | `fig_validation_r2.png` | `task4/training_logs/` | |
+| `plot_gru_sweep.py` | `fig_gru_sweep.png` | `task4_results/gru_sweep.csv` | |
+| `plot_data_pipeline_diagram.py` | `data_pipeline.svg`, `data_pipeline_table.tex` | `splits.json`, manifest, trial tables | ✓ |
+| `plot_diagnostics.py` | `diagnostics/01–08_*.png` | ridge/MLP/GRU/EEGNet checkpoints, `task4_results/baselines/` | ✓ |
+| `plot_eegnet_results.py` | `fig_perday_r2.png`, `fig_ensemble.png`, `fig_r2_vs_rmse.png`, `fig_artifact_{3,20}hz.png` | `task4_results/task4_2_eegnet_off.csv`, EEGNet checkpoints | ✓ |
+| `plot_eval_metrics_by_day.py` | `fig_eval_{r2,r,loss}_by_day.png`, `eval_metrics_*.csv` | ridge, k-NN, MLP, GRU, EEGNet checkpoints | ✓ |
+| `plot_parameter_sweeps.py` | `fig_parameter_sweeps.png`, `fig_ridge_mu_sweep.png`, `fig_knn_neighbor_sweep.png` | validation features | ✓ |
+| `plot_figure1.py` … `plot_figure5.py` | `figure1`–`figure5` (paper) | `figures/source_data/*.csv`, `figures/assets/*.png` (not in the repo) | |
+
+## Paper figures 1–5
+
+They plot saved tables, not models. The inputs aren't committed; ask Zhen for them and copy them in:
 
 | Figure | Files |
 |---|---|
-| 2 | `lfp_traces.csv`, `saved_spectra.csv`, `signal_examples.csv`, `ridge_pairs.csv` |
-| 3 | `matched_per_draw.csv` |
-| 4 | `trace_source_data.csv`, `control_per_session.csv` |
-| 5 | `figure5_curve_per_seed.csv` |
+| 1 | `assets/brain_setup_cropped.png`, `assets/figure1_on_traces_crop.png` |
+| 2 | `source_data/lfp_traces.csv`, `saved_spectra.csv`, `signal_examples.csv`, `ridge_pairs.csv` |
+| 3 | `source_data/matched_per_draw.csv` |
+| 4 | `source_data/trace_source_data.csv`, `control_per_session.csv` |
+| 5 | `source_data/figure5_curve_per_seed.csv` |
 
-These files are not included in this package and were not found in the repository directories inspected. They were written by the original uploaded scripts. Retain the original scripts and analysis outputs privately for upstream provenance. Check lab data-sharing approval before committing any source data, particularly LFP and velocity traces or session-level data.
-
-The revised scripts retain the original rendering and day-bootstrap functions. They do not redo model inference, checkpoint checks, or query-mask verification; those checks belong to the upstream analysis that generated the source tables. No local Python helper modules or model checkpoints are required for rendering. Python syntax and CLI startup were checked; full rendering with the actual source tables and assets could not be tested because those files were not supplied.
+Check lab data-sharing approval before committing LFP or velocity traces. `--source-dir` and `--output-dir` override the paths.

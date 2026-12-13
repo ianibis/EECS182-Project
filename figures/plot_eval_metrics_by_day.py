@@ -13,9 +13,9 @@ sys.path.insert(0, str(ROOT))
 from task4 import utils
 
 CHECKPOINTS = ROOT / 'task4' / 'checkpoints'
-BY_DAY_CSV = ROOT / 'reports' / 'eval_metrics_by_day.csv'
-PER_SESSION_CSV = ROOT / 'reports' / 'eval_metrics_per_session.csv'
-FIGURES = ROOT / 'reports' / 'figures'
+BY_DAY_CSV = ROOT / 'figures' / 'output' / 'eval_metrics_by_day.csv'
+PER_SESSION_CSV = ROOT / 'figures' / 'output' / 'eval_metrics_per_session.csv'
+FIGURES = ROOT / 'figures' / 'output'
 SEEDS = [0, 1, 2, 3, 4]
 MODEL_ORDER = [
     'Reference: session-mean predictor',

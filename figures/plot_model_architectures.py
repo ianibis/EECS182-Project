@@ -133,11 +133,11 @@ def plot_linear_regression():
              'The target y is measured fingertip velocity.',
              ha='center', fontsize=9, color=COLORS['grey'])
 
-    fig.savefig(ROOT / 'reports' / 'fig1_linear_regression.png', dpi=200, facecolor='white')
+    fig.savefig(ROOT / 'figures' / 'output' / 'fig1_linear_regression.png', dpi=200, facecolor='white')
     plt.close(fig)
 
 
 if __name__ == '__main__':
-    (ROOT / 'reports').mkdir(exist_ok=True)
+    (ROOT / 'figures' / 'output').mkdir(parents=True, exist_ok=True)
     plot_linear_regression()
-    print('wrote reports/fig1_linear_regression.png')
+    print('wrote figures/output/fig1_linear_regression.png')

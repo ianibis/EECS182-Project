@@ -7,7 +7,7 @@ from matplotlib.lines import Line2D
 
 ROOT = Path(__file__).resolve().parents[1]
 LOG_DIR = ROOT / 'task4' / 'training_logs'
-FIGURE_DIR = ROOT / 'reports' / 'figures'
+FIGURE_DIR = ROOT / 'figures' / 'output'
 SEEDS = [0, 1, 2, 3, 4]
 SEED_COLORS = ['#2f6fdb', '#e07b00', '#2e8b57', '#c62828', '#7b4fa8']
 RUNNING_MEAN_EPOCHS = 5

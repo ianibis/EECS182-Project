@@ -13,7 +13,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 from task4 import utils
 
-FIGURES = ROOT / 'reports' / 'figures'
+FIGURES = ROOT / 'figures' / 'output'
 SCORES_CSV = ROOT / 'task4_results' / 'task4_2_eegnet_off.csv'
 SPLITS = json.loads((ROOT / 'splits.json').read_text())
 

@@ -14,7 +14,7 @@ from matplotlib.ticker import LogLocator, MaxNLocator, NullLocator
 
 ROOT = Path(__file__).resolve().parents[1]
 SOURCE_DIR = ROOT / "figures" / "source_data"
-OUTPUT_DIR = ROOT / "reports" / "figures"
+OUTPUT_DIR = ROOT / "figures" / "output"
 OFF, ON, PARRM_ON, ARTIFACT_10X = "recorded_off", "recorded_on", "parrm_cleaned_on", "parrm_amp10"
 CONDITIONS = (OFF, ON, PARRM_ON)
 LABELS = {OFF: "OFF", ON: "Recorded ON", PARRM_ON: "PARRM ON", ARTIFACT_10X: "10× artifact"}

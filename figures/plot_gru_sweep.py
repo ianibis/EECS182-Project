@@ -5,7 +5,7 @@ import pandas as pd
 
 ROOT = Path(__file__).resolve().parents[1]
 SWEEP_CSV = ROOT / 'task4_results' / 'gru_sweep.csv'
-OUTPUT = ROOT / 'reports' / 'figures' / 'fig_gru_sweep.png'
+OUTPUT = ROOT / 'figures' / 'output' / 'fig_gru_sweep.png'
 
 SERIES = [
     (1, 0.0, '#2f6fdb', '-', 'o'),

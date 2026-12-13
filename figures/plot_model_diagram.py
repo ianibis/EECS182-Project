@@ -135,7 +135,7 @@ def plot_pipeline():
             'EEGNet (35, 2000).  Target (40, 2).',
             ha='center', fontsize=9, color=COLORS['grey'])
 
-    fig.savefig(ROOT / 'reports' / 'model_pipeline.png', dpi=200, facecolor='white')
+    fig.savefig(ROOT / 'figures' / 'output' / 'model_pipeline.png', dpi=200, facecolor='white')
     plt.close(fig)
 
 
@@ -215,12 +215,12 @@ def plot_inputs():
     ax.set_title('G. Velocity integrated into a path', fontsize=9)
 
     fig.suptitle(f'Inputs and outputs for one trial, session {SESSION}', fontsize=13, weight='bold', y=0.965)
-    fig.savefig(ROOT / 'reports' / 'input_visualisation.png', dpi=200, facecolor='white')
+    fig.savefig(ROOT / 'figures' / 'output' / 'input_visualisation.png', dpi=200, facecolor='white')
     plt.close(fig)
 
 
 if __name__ == '__main__':
-    (ROOT / 'reports').mkdir(exist_ok=True)
+    (ROOT / 'figures' / 'output').mkdir(parents=True, exist_ok=True)
     plot_pipeline()
     plot_inputs()
-    print('wrote reports/model_pipeline.png and reports/input_visualisation.png')
+    print('wrote figures/output/model_pipeline.png and figures/output/input_visualisation.png')
