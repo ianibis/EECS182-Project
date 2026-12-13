@@ -1,0 +1,4 @@
+run,split,session,dataset,condition,off_reference,n_bins,r2
+off,val,Butters-250523-095602,off,no_stim,Butters-250523-095602,1031,0.25372989480213876
+on_1x,val,Butters-250523-095602,off,no_stim,Butters-250523-095602,1031,0.24351054583648557
+on_10x,val,Butters-250523-095602,off,no_stim,Butters-250523-095602,1031,0.23002912313169716
