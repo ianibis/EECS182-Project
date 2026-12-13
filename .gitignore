@@ -12,6 +12,11 @@
 *.pt
 !data/task5_runs/**/*.pt
 !task4/checkpoints/*.pt
+!task3_results/gru/sample_weights/task3_gru_multitask_v1_augmented_all_lags19_h64_seed1_seljoint_cd0.1_sw0.2_dw0.2.pt
+!task3_results/gru/sample_weights/task3_gru_ensemble_v1_seed[2345]_epoch7.pt
+!task4_results/MLP/sample_weights/off/checkpoint.pt
+!task4_results/MLP/sample_weights/on_1x/checkpoint.pt
+!task4_results/MLP/sample_weights/on_10x/checkpoint.pt
 
 # Course handout (kept locally, not part of the code)
 EECS-182-Project-Overview.pdf

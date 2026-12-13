@@ -20,6 +20,7 @@ import json
 import os
 import random
 import time
+from pathlib import Path
 
 import numpy as np
 import pandas as pd
@@ -29,7 +30,8 @@ from torch.nn import functional as TF
 from torch.utils.data import DataLoader, TensorDataset
 
 import task3_gru_trial_v2 as T
-from task3_paths import GRU_RESULTS
+import task3_sample as sample
+from task3_paths import DATA_ROOT, GRU_RESULTS
 
 C = T.C
 D = T.D
@@ -201,6 +203,16 @@ def run(args):
     args.feature_set = feature_set
     train_sessions = [s for s in C.sessions('train', 'no_stim') if C.has_cm_velocity(s)]
     val_sessions = C.sessions('val', 'no_stim')
+    if args.sample:
+        splits = C.splits()
+        train_sessions = sample.recorded_sessions(DATA_ROOT, C.PATHS, train_sessions)
+        val_sessions = sample.recorded_sessions(DATA_ROOT, C.PATHS, val_sessions)
+        if not train_sessions or not val_sessions:
+            raise ValueError('Sample training requires separate OFF training and validation sessions')
+        for session in train_sessions:
+            sample.verify_trials(session, C.PATHS, splits, training=True)
+        for session in val_sessions:
+            sample.verify_trials(session, C.PATHS, splits)
     names = [*train_sessions, *val_sessions]
     required = [os.path.join(C.PATHS.root, 'features', 'export_none', f'{s}.h5') for s in names]
     required += [os.path.join(C.PATHS.trial_dir, f'{s}_trials.csv') for s in names]
@@ -228,6 +240,10 @@ def run(args):
     (model, scale, history, epoch, gain, n_bins, n_trials,
      speed_mean, speed_scale, n_dir) = train_model(train_batches, val_batches,
                                                  args, device)
+    if args.sample and (train_batches[0]['X'].shape[2] != 315
+                        or len(C.FEATURE_SETS[feature_set]) != 9
+                        or sum(p.numel() for p in model.parameters()) != 37316):
+        raise ValueError('Sample GRU dimensions differ from the published model')
     print(f'Training: {n_trials:,} trials, {n_bins:,} velocity bins, '
           f'{n_dir:,} active-direction bins')
     print(f'Chosen epoch {epoch}, validation {args.select_axis} gain {gain:+.5f}')
@@ -251,12 +267,16 @@ def run(args):
             f'lags{args.lags}_h{args.hidden}_seed{args.seed}_'
             f'sel{args.select_axis}_cd{args.channel_dropout:g}_'
             f'sw{args.aux_speed_weight:g}_dw{args.aux_dir_weight:g}')
-    os.makedirs((GRU_RESULTS / 'training'), exist_ok=True)
-    checkpoint_dir = os.path.join((GRU_RESULTS / 'training'), 'checkpoints')
+    training_output = args.output if args.sample else GRU_RESULTS / 'training'
+    training_output.mkdir(parents=True, exist_ok=not args.sample)
+    checkpoint_dir = training_output / 'checkpoints'
     os.makedirs(checkpoint_dir, exist_ok=True)
-    rows.to_csv(os.path.join((GRU_RESULTS / 'training'), stem + '_sessions.csv'), index=False)
-    preds.to_csv(os.path.join((GRU_RESULTS / 'training'), stem + '_predictions.csv'), index=False)
-    history.to_csv(os.path.join((GRU_RESULTS / 'training'), stem + '_training.csv'), index=False)
+    rows.to_csv(training_output / (stem + '_sessions.csv'), index=False)
+    preds.to_csv(training_output / (stem + '_predictions.csv'), index=False)
+    history.to_csv(training_output / (stem + '_training.csv'), index=False)
+    run_config = {key: value for key, value in vars(args).items() if key not in ('sample', 'output')}
+    if args.sample:
+        run_config['sample'] = True
     torch.save(dict(state_dict={k: v.detach().cpu() for k, v in model.state_dict().items()},
                     model_config=dict(input_size=train_batches[0]['X'].shape[2],
                                       output_size=len(C.KIN_COLS),
@@ -272,13 +292,16 @@ def run(args):
                     profile={k: v.tolist() for k, v in profile.items()},
                     best_epoch=epoch, val_gain=gain,
                     train_sessions=train_sessions, val_sessions=val_sessions,
-                    run_config=vars(args)),
+                    run_config=run_config),
                os.path.join(checkpoint_dir, stem + '.pt'))
-    with open(os.path.join((GRU_RESULTS / 'training'), stem + '_summary.json'), 'w') as f:
+    with open(training_output / (stem + '_summary.json'), 'w') as f:
         json.dump(dict(best_epoch=epoch, val_gain=gain,
                        summary=summary.reset_index().to_dict('records'),
-                       args=vars(args)), f, indent=2)
-    print('Saved checkpoint, predictions, session scores and learning curve under results/task3/.')
+                       args=run_config), f, indent=2)
+    if args.sample:
+        sample.compare_archive(rows, GRU_RESULTS / 'training' / (stem + '_sessions.csv'),
+                               ['session', 'level'])
+    print(f'Saved checkpoint, predictions, session scores and learning curve under {training_output}.')
     print(f'Done in {time.time() - started:.0f} s.')
 
 
@@ -349,8 +372,19 @@ if __name__ == '__main__':
     parser.add_argument('--grad-clip', type=float, default=1.0)
     parser.add_argument('--seed', type=int, default=1)
     parser.add_argument('--device', choices=('auto', 'cpu', 'mps'), default='auto')
+    parser.add_argument('--sample', action='store_true', help='Train on the available OFF sample')
+    parser.add_argument('--output', type=Path, help='Fresh output directory for --sample')
     parser.add_argument('--self-test', action='store_true')
     args = parser.parse_args()
+    if args.sample != (args.output is not None):
+        parser.error('--sample and --output must be used together')
+    if args.sample:
+        if (args.mode, args.feature_group, args.lags, args.hidden, args.projection) != (
+                'augmented', 'all', 19, 64, 48):
+            parser.error('--sample requires the published GRU architecture')
+        args.output = sample.output_directory(args.output)
+        if args.output.exists():
+            parser.error('--output already exists')
     if args.self_test:
         self_test()
     else:

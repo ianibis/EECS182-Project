@@ -9,12 +9,13 @@ import pandas as pd
 import torch
 from torch import nn
 
-REPO = Path(__file__).resolve().parents[1]
+REPO = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(REPO / 'task3'))
 
 from task3_gru_evaluate import ROOT, check_inputs, gru, parrm_high_path
 from task3_paths import GRU_RESULTS, mlp_checkpoint
-from task4_mlp_train import OUTPUT, WindowMLP
+from task4_mlp_train import OUTPUT, WindowMLP, sessions_for_split
+import task3_sample as sample_inputs
 
 RUNS = ('off', 'on_1x', 'on_10x')
 METRICS = ['r2_vx', 'r2_vy', 'r2', 'r2_time', 'neural_gain',
@@ -71,24 +72,29 @@ def ridge_readout(frozen, pool, scale, penalty):
     return model
 
 
-def evaluation_features(session, source, paths, splits, manifest):
+def evaluation_features(session, source, paths, splits, manifest, cache_root=None):
     high = parrm_high_path(ROOT, session, source)
     return gru.session_features(ROOT, session, source, paths, splits, manifest,
-                                high=high, build_missing=False)
+                                high=high, build_missing=cache_root is not None, cache_root=cache_root)
 
 
 def evaluate(split, device, readout_penalty=None, *, runs=RUNS, checkpoint=None,
-             calibration=None, compare_gru=True, output_root=OUTPUT):
+             calibration=None, compare_gru=True, output_root=OUTPUT, sample=False,
+             checkpoint_dir=None, archive=None, selected_sources=None, compare_saved=True):
     manifest, splits = gru.read_project(ROOT)
     paths = gru.paths(ROOT)
-    on_sessions = [s for s in splits['sessions'][split]
-                   if manifest.loc[s, 'condition'] in ('am3hz', 'am20hz')]
-    off_sessions = list(dict.fromkeys(splits['off_reference'][s] for s in on_sessions))
-    check_inputs(manifest, splits, split, on_sessions, off_sessions)
+    on_sessions, off_sessions = sample_inputs.evaluation_sessions(ROOT, manifest, splits, split,
+                                                                 sample=sample)
+    if sample:
+        sample_inputs.check_inference_inputs(ROOT, manifest, splits, split, on_sessions, off_sessions,
+                                             parrm_high_path, sample=True, selected_sources=selected_sources)
+    else:
+        check_inputs(manifest, splits, split, on_sessions, off_sessions)
     lr, epochs, choices = calibration or gru.calibration_settings(ROOT)
     models = {}
     for run in runs:
-        path = checkpoint if checkpoint is not None else mlp_checkpoint(run)
+        path = checkpoint or (checkpoint_dir / run / 'checkpoint.pt'
+                              if checkpoint_dir is not None else mlp_checkpoint(run))
         saved = torch.load(path, map_location='cpu', weights_only=False)
         if (saved['run'] != run or saved['target_columns'] != ['Index_vx_cm', 'Index_vy_cm']
                 or saved['feature_names'] != [*gru.features.FEATURE_NAMES, 'pow_200_400']
@@ -100,13 +106,25 @@ def evaluate(split, device, readout_penalty=None, *, runs=RUNS, checkpoint=None,
             raise ValueError(f'{run}: test overlaps checkpoint selection')
         frozen = WindowMLP(**saved['model_config']).to(device).eval()
         frozen.load_state_dict(saved['state_dict'])
+        if sample:
+            if (saved['model_config']['input_size'] != 315 or frozen.features_per_channel != 9
+                    or sum(p.numel() for p in frozen.parameters()) != 76932):
+                raise ValueError(f'{run}: checkpoint dimensions differ from the published MLP')
+            for part, field in [('train', 'train_sessions'), ('val', 'val_sessions')]:
+                if set(saved[field]) != set(sessions_for_split(manifest, splits, part, off=run == 'off')):
+                    raise ValueError(f'{run}: checkpoint {part} sessions differ from the saved split')
         models[run] = (frozen, saved['profile'], np.asarray(saved['target_scale'], dtype=np.float64),
                        saved['seed'])
+    cache_root = None
+    if sample:
+        output_root = sample_inputs.output_directory(output_root)
+        output_root.mkdir(parents=True)
+        cache_root = output_root / 'feature_cache'
     common_profile = models['off'][1]
     rows = []
     for off in off_sessions:
         # Read each feature source once and use its same query mask for all models.
-        feat = evaluation_features(off, 'recorded', paths, splits, manifest)
+        feat = evaluation_features(off, 'recorded', paths, splits, manifest, cache_root)
         pool = gru.trial_batch(feat, off, 'pool', paths, splits, manifest, common_profile, 19)
         if len(pool['trial_ids']) != 20:
             raise ValueError(f'{off}: expected 20 eligible OFF calibration trials')
@@ -122,14 +140,10 @@ def evaluate(split, device, readout_penalty=None, *, runs=RUNS, checkpoint=None,
             adapted[run] = (fit_pool, {key: (candidate, gru.predict(candidate, fit_pool, device))
                                        for key, candidate in methods.items()})
         print(f'{split}: calibrated {len(models)} MLP checkpoint(s) on {off}', flush=True)
-        comparisons = [(off, 'off', 'recorded')]
-        comparisons += [(s, dataset, source) for s in on_sessions
-                        if splits['off_reference'][s] == off
-                        for dataset, source in [('on_1x', 'recorded'), ('on_10x', 'amp10'),
-                                                ('on_parrm', 'parrm')]]
-        for session, dataset, source in comparisons:
+        for session, dataset, source in sample_inputs.query_sources(
+                off, on_sessions, splits['off_reference'], selected_sources):
             if session != off:
-                feat = evaluation_features(session, source, paths, splits, manifest)
+                feat = evaluation_features(session, source, paths, splits, manifest, cache_root)
             query = gru.trial_batch(feat, session, 'query', paths, splits, manifest, common_profile, 19)
             if len(query['trial_ids']) != 30:
                 raise ValueError(f'{session}: expected 30 eligible query trials')
@@ -171,10 +185,10 @@ def evaluate(split, device, readout_penalty=None, *, runs=RUNS, checkpoint=None,
     metrics = METRICS + ['r2_frozen', 'r2_before_correction']
     display_metrics = ['r2']
     if compare_gru:
-        data = compare_with_gru(data, split_name, method_keys)
+        data = compare_with_gru(data, split_name, method_keys, sample=sample)
         metrics += [f'{m}_gru' for m in METRICS] + [f'delta_{m}' for m in METRICS]
         display_metrics += ['r2_gru', 'delta_r2']
-    if not np.isfinite(data[metrics].to_numpy()).all():
+    if compare_saved and not np.isfinite(data[metrics].to_numpy()).all():
         raise ValueError('Nonfinite score')
     grouped = data.groupby(['run', *method_keys, 'dataset', 'condition'], sort=False)
     summary = grouped[metrics].mean().join(
@@ -182,12 +196,24 @@ def evaluate(split, device, readout_penalty=None, *, runs=RUNS, checkpoint=None,
     ).reset_index()
     output = (output_root / 'calibration_ablation' if method_keys else output_root) / split_name
     output.mkdir(parents=True, exist_ok=True)
+    if sample and compare_saved:
+        if archive is None:
+            archived_root = OUTPUT / 'off_only' if runs == ('off',) else OUTPUT
+            if method_keys:
+                archived_root /= 'calibration_ablation'
+            archive = archived_root / split_name / 'sessions.csv'
+            if runs == RUNS and not method_keys and not archive.is_file():
+                archive = OUTPUT / 'sample_reference' / split_name / 'sessions.csv'
+        sample_inputs.compare_archive(data, archive,
+                                      ['run', 'split', 'session', 'dataset', 'condition',
+                                       'off_reference', *method_keys])
     data.to_csv(output / 'sessions.csv', index=False)
     summary.to_csv(output / 'aggregate.csv', index=False)
     print(summary[['run', *method_keys, 'dataset', 'condition', *display_metrics]].to_string(index=False))
+    return data
 
 
-def compare_with_gru(data, split_name, method_keys):
+def compare_with_gru(data, split_name, method_keys, *, sample=False):
     path = GRU_RESULTS / split_name / 'sessions.csv'
     if not path.is_file():
         path = ROOT / 'Task4' / 'results' / split_name / 'sessions.csv'
@@ -195,7 +221,7 @@ def compare_with_gru(data, split_name, method_keys):
     keys = ['session', 'dataset', 'condition', 'off_reference']
     for variant, subset in data.groupby(['run', *method_keys]):
         check = subset[keys + ['n_bins']].merge(
-            reference[keys + ['n_bins']], on=keys, how='outer',
+            reference[keys + ['n_bins']], on=keys, how='left' if sample else 'outer',
             suffixes=('', '_gru'), indicator=True, validate='one_to_one')
         if not check['_merge'].eq('both').all() or not check.n_bins.eq(check.n_bins_gru).all():
             raise ValueError(f'{variant}: session, dataset or scored-bin counts differ from GRU')
@@ -213,11 +239,19 @@ def main():
     parser.add_argument('--ablation', action='store_true',
                         help='Score frozen, ridge readout and full calibration, with and without correction')
     parser.add_argument('--ridge-penalty', type=float, default=0.1)
+    parser.add_argument('--sample', action='store_true', help='Evaluate available matched sample days')
+    parser.add_argument('--output', type=Path, help='Fresh output directory for --sample')
+    parser.add_argument('--checkpoint-dir', type=Path, help='Directory with each trusted archived run subfolder')
+    parser.add_argument('--archive', type=Path, help='Matching archived sessions.csv for --sample')
     args = parser.parse_args()
+    if args.sample != (args.output is not None) or (args.archive is not None and not args.sample):
+        parser.error('--sample requires --output and is required by --archive')
     if not np.isfinite(args.ridge_penalty) or args.ridge_penalty <= 0:
         parser.error('--ridge-penalty must be finite and positive')
     torch.set_num_threads(4)
-    evaluate(args.split, args.device, args.ridge_penalty if args.ablation else None)
+    evaluate(args.split, args.device, args.ridge_penalty if args.ablation else None,
+             sample=args.sample, output_root=args.output or OUTPUT, checkpoint_dir=args.checkpoint_dir,
+             archive=args.archive)
 
 
 if __name__ == '__main__':

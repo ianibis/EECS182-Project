@@ -28,6 +28,8 @@ Runs every `plot_*.py` from the repo root and writes to `figures/output/`. Rerun
 | `plot_parameter_sweeps.py` | `fig_parameter_sweeps.png`, `fig_ridge_mu_sweep.png`, `fig_knn_neighbor_sweep.png` | validation features | ✓ |
 | `plot_figure1.py` … `plot_figure5.py` | `figure1`–`figure5` (paper) | `figures/source_data/*.csv`, `figures/assets/*.png` (not in the repo) | |
 
+For the separate GRU and MLP sample plots, run `python run_gru_mlp_sample.py` from the checkout root. The [sample guide](../task3/GRU_MLP_SAMPLE.md) describes the inputs and output directory.
+
 ## Paper figures 1–5
 
 They plot saved tables, not models. The inputs aren't committed; ask Zhen for them and copy them in:

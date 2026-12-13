@@ -46,7 +46,11 @@ Each check scores saved models on the two committed test sessions with stimulati
 .venv/bin/python task5/task5_repo_data.py --check   # transformers + labels-only, 3-4 min
 ```
 
-Output goes to `data/task*_partial/` (gitignored). Six sessions can't reproduce the 14-session averages, retraining, model selection, LoRA/DoRA at k < 20, or the GRU, MLP and k-NN decoders.
+Output goes to `data/task*_partial/` (gitignored). The six sessions support the checks for the scores shown on the available recordings. Full test averages, model selection and full training require the full dataset. The sample does not include saved LoRA or DoRA adapters at k < 20.
+
+## GRU and MLP sample workflow
+
+Run `python run_gru_mlp_sample.py` for sample checks, short OFF training and sample plots. The workflow reads the checked-in data and writes to a fresh output directory. See the [sample guide](task3/GRU_MLP_SAMPLE.md) for individual commands.
 
 ## Results
 

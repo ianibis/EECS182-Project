@@ -13,7 +13,7 @@ Ridge, XGBoost and the stimulation monitor write to `task3_results/`; the GRU wr
 | `task3_1_xgboost.py` | optional tree model |
 | `task3_repo_data.py` | check of the saved ridge decoder on the repo's data |
 
-Only `task3_repo_data.py --check` runs without the full dataset.
+The Ridge and GRU archived checks run on the checked-in data. The GRU sample also supports short OFF training. See [GRU and MLP on the repository sample](GRU_MLP_SAMPLE.md).
 
 Ridge features: LMP + 7 band powers per channel, 19 lags (1 s, as in the GRU) by default; earlier results used `--lags 9`. Ridge picks its own hyperparameters and differs from the 19-lag residual ridge in the project notes.
 

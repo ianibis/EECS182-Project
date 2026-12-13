@@ -9,13 +9,15 @@ if str(REPO) not in sys.path:
 
 from EECS182_NHP_data_loader import Paths
 
-DATA_ROOT = Path(os.environ.get('TASK3_DATA_ROOT', REPO)).expanduser().resolve()
+DATA_ROOT = Path(os.environ.get('TASK3_DATA_ROOT') or REPO).expanduser().resolve()
 GRU_RESULTS = REPO / 'task3_results' / 'gru'
-MLP_RESULTS = REPO / 'task4_results' / 'mlp'
+MLP_RESULTS = REPO / 'task4_results' / 'MLP'
+GRU_ARCHIVED_WEIGHTS = GRU_RESULTS / 'sample_weights'
+MLP_ARCHIVED_WEIGHTS = MLP_RESULTS / 'sample_weights'
 
 
 def feature_root(root):
-    if (root / 'export_outputs').is_dir():
+    if (root / 'exports').is_dir() or (root / 'export_outputs').is_dir():
         return root
     if root == REPO or (root / 'data').is_dir():
         return root / 'data'
@@ -24,10 +26,11 @@ def feature_root(root):
 
 def data_paths(root):
     features = feature_root(root)
-    if (root / 'export_outputs').is_dir():
-        exports = root / 'export_outputs'
-        parrm = root / 'parrm_outputs' / 'parrm_h5'
-        kinematics = root / 'kinematics_v3' / 'bins50ms'
+    # A mixed checkout uses the full layout, as Task 5 expects.
+    if not (features / 'exports').is_dir() and (features / 'export_outputs').is_dir():
+        exports = features / 'export_outputs'
+        parrm = features / 'parrm_outputs' / 'parrm_h5'
+        kinematics = features / 'kinematics_v3' / 'bins50ms'
         export_dir, trial_dir = exports / 'h5_export_outputs', exports / 'trials'
     else:
         exports = features / 'exports'
@@ -57,12 +60,19 @@ def gru_artifact(group, name, root=DATA_ROOT):
         return local
     archived = root / 'results' / 'task3'
     if group.endswith('checkpoints'):
+        bundled = GRU_ARCHIVED_WEIGHTS / name
+        if bundled.is_file():
+            return bundled
         archived /= 'checkpoints'
     return archived / name
 
 
 def mlp_checkpoint(run):
     local = MLP_RESULTS / run / 'checkpoint.pt'
-    if local.is_file():
-        return local
-    return DATA_ROOT / 'Task4' / 'results' / 'mlp' / run / 'checkpoint.pt'
+    legacy = MLP_RESULTS.with_name('mlp') / run / 'checkpoint.pt'
+    archived = DATA_ROOT / 'Task4' / 'results'
+    for path in (local, legacy, MLP_ARCHIVED_WEIGHTS / run / 'checkpoint.pt',
+                 archived / 'MLP' / run / 'checkpoint.pt'):
+        if path.is_file():
+            return path
+    return archived / 'mlp' / run / 'checkpoint.pt'

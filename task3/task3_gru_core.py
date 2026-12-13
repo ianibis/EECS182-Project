@@ -79,7 +79,7 @@ def high_band_path(root, session, source):
     return feature_root(root) / 'features' / folder / f'{session}.h5'
 
 
-def prepare_features(root, session, source, project_paths, manifest, *, high=None):
+def prepare_features(root, session, source, project_paths, manifest, *, high=None, cache_root=None):
     variant = feature_variant(source, root)
     base = feature_root(root) / 'features' / variant / f'{session}.h5'
     high = high if high is not None else high_band_path(root, session, source)
@@ -94,7 +94,7 @@ def prepare_features(root, session, source, project_paths, manifest, *, high=Non
         raise FileNotFoundError(f'Missing required base features: {base}')
 
     if not high.is_file():
-        cache_dir = GRU_RESULTS / 'feature_cache' / high.parent.name
+        cache_dir = (cache_root or GRU_RESULTS / 'feature_cache') / high.parent.name
         high = cache_dir / high.name
     if not high.is_file():
         recording = loader.load_session(session, project_paths,
@@ -117,10 +117,11 @@ def prepare_features(root, session, source, project_paths, manifest, *, high=Non
 
 
 def session_features(root, session, source, project_paths, splits, manifest,
-                     *, high=None, build_missing=True):
+                     *, high=None, build_missing=True, cache_root=None):
     high = high if high is not None else high_band_path(root, session, source)
     if build_missing:
-        high = prepare_features(root, session, source, project_paths, manifest, high=high)
+        high = prepare_features(root, session, source, project_paths, manifest,
+                                high=high, cache_root=cache_root)
 
     calibration_trials = trials(session, 'pool', project_paths, splits)
     feat = features.load_features(
