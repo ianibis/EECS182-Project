@@ -71,6 +71,13 @@ They are not the synthetic 3/20 Hz frequencies injected to augment task 4.2 trai
 TASK3_DATA_ROOT="$PWD/data" .venv/bin/python task3/task3_1_ridge.py --lags 9
 ```
 
+The Task 5 transformers run on the six sessions in this repository; see [task5/README.md](task5/README.md):
+
+```bash
+git lfs install && git lfs pull
+.venv/bin/python task5/task5_repo_data.py --check
+```
+
 ## Layout
 
 Results live in one folder per task: `task3_results/`, `task4_results/`,

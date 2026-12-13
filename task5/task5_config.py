@@ -10,9 +10,18 @@ for folder in (REPO, os.path.join(REPO, 'task3')):  # reuse the shared loader an
     if folder not in sys.path:
         sys.path.insert(0, folder)
 
-CACHE_DIR = os.path.join(REPO, 'data', 'task5_cache')       # trial arrays (git-ignored)
-RESULTS_DIR = os.path.join(REPO, 'task5_results')           # CSV results and figures
-RUNS_DIR = os.path.join(REPO, 'data', 'task5_runs')         # checkpoints (git-ignored)
+# Where the recordings are. The shared Task 3 code reads TASK3_DATA_ROOT.
+#   1. TASK3_DATA_ROOT, if you set it: the full dataset, for example the Box folder
+#   2. data/exports/: a local copy of the full dataset in the older folder layout
+#   3. data/export_outputs/: the six sessions that are committed to this repository
+REPO_DATA = os.path.join(REPO, 'data')
+if not os.environ.get('TASK3_DATA_ROOT') and not os.path.isdir(os.path.join(REPO_DATA, 'exports')):
+    os.environ['TASK3_DATA_ROOT'] = REPO_DATA
+
+CACHE_DIR = os.path.join(REPO_DATA, 'task5_cache')          # trial arrays (git-ignored)
+RESULTS_DIR = os.path.join(REPO, 'task5_results')           # CSV results and figures of the full dataset
+RUNS_DIR = os.path.join(REPO_DATA, 'task5_runs')            # checkpoints of the full dataset
+PARTIAL_DIR = os.path.join(REPO_DATA, 'task5_partial')      # new files made without all 70 sessions (git-ignored)
 
 # ----------------------------------------------------------------- trial layout
 BIN_SAMPLES = 50        # one 50 ms bin at 1 kHz

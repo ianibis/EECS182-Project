@@ -28,12 +28,16 @@ class Episode:
 
 
 class OffTrialBank:
-    """All usable stimulation-OFF training trials, held in GPU memory."""
+    """All usable stimulation-OFF training trials, held in GPU memory.
+
+    The reported models used 13 sessions. With the repository's data there is one, which is enough to run the
+    training code but not to reproduce those models.
+    """
 
     def __init__(self, device):
         lfp, velocity, valid, fit_rows, holdout_rows = [], [], [], [], []
         offset = 0
-        for session in data.usable_sessions('train', 'no_stim'):
+        for session in data.usable_sessions('train', 'no_stim', allow_missing=True):
             arrays = data.load_session_arrays(session)
             fit = data.part_mask(session, arrays['trial'], 'train')
             lfp.append(arrays['lfp'])
