@@ -1,4 +1,4 @@
-"""Plot the ridge alpha and KNN neighbour sweeps with R2 and RMSE."""
+"""Plot the ridge-mu and KNN neighbour sweeps with R2 and RMSE."""
 
 import os
 import sys
@@ -49,16 +49,16 @@ def score_model(model, sets):
             for group, values in scores.items()}
 
 
-print('Ridge alpha sweep')
+print('Ridge mu sweep')
 ridge = {}
 for variant, label in [('export_none', 'raw'), ('parrm_none', 'parrm')]:
     X_train, y_train = U.stack_session_bin_rows(U.STIMULATION_OFF_TRAINING_SESSIONS, 'train', variant, LAGS)
     sets = validation_sets(variant)
     rows = []
-    for alpha in U.RIDGE_PENALTIES:
-        model = U.RidgeRegressor(alpha).fit(X_train, y_train)
-        rows.append((alpha, score_model(model, sets)))
-        print(label, alpha, rows[-1][1])
+    for mu in U.RIDGE_PENALTIES:
+        model = U.RidgeRegressor(mu).fit(X_train, y_train)
+        rows.append((mu, score_model(model, sets)))
+        print(label, mu, rows[-1][1])
     ridge[label] = rows
 
 
@@ -83,43 +83,97 @@ for k in U.KNN_NEIGHBOR_GRID:
         knn[name].append((k, r2, rmse))
         print(name, k, r2, rmse)
 
-fig, axes = plt.subplots(2, 2, figsize=(12, 8), facecolor='white')
-fig.suptitle('Parameter sweeps: validation R² and RMSE', fontsize=16, weight='bold', y=0.98)
-fig.text(0.5, 0.935, 'Selection uses mean validation R². RMSE is shown for comparison.',
-         ha='center', fontsize=9.5, color='#5c6670')
+# ---------------------------------------------------------------- plotting helpers
+def plot_ridge(ax_r2, ax_rmse):
+    """Ridge-mu sweep, split by feature variant and validation split."""
+    rows = [
+        ('raw',   'off', '-',  COLORS['raw'],   'Ridge, raw features - OFF validation'),
+        ('raw',   'on',  '--', COLORS['raw'],   'Ridge, raw features - ON validation'),
+        ('parrm', 'off', '-',  COLORS['parrm'], 'Ridge, PARRM features - OFF validation'),
+        ('parrm', 'on',  '--', COLORS['parrm'], 'Ridge, PARRM features - ON validation'),
+    ]
+    for ax, metric_index, ylabel in [
+            (ax_r2, 0, 'validation R2'),
+            (ax_rmse, 1, 'validation RMSE (cm/s)')]:
+        for variant, group, style, color, label in rows:
+            xs = [row[0] for row in ridge[variant]]
+            ys = [row[1][group][metric_index] for row in ridge[variant]]
+            ax.plot(xs, ys, style, marker='o', ms=3.5, lw=1.4,
+                    color=color, label=label)
+        ax.set_xscale('log')
+        ax.axvline(1e5, color='k', linestyle=':', lw=0.9)
+        ax.set_xlabel(r'ridge penalty $\mu$')
+        ax.set_ylabel(ylabel)
+        ax.grid(alpha=0.25)
 
-for column, metric_index in [(0, 0), (1, 1)]:
-    ax = axes[0, column]
-    for group, style in [('off', '-'), ('on', '--')]:
-        xs = [row[0] for row in ridge['raw']]
-        ys = [row[1][group][metric_index] for row in ridge['raw']]
-        ax.plot(xs, ys, style, marker='o', color=COLORS['raw'],
-                label=f'raw, {group.upper()}')
-    ax.set_xscale('log')
-    ax.axvline(1e5, color='k', linestyle=':', linewidth=0.8)
-    ax.set_xlabel('ridge alpha')
-    ax.set_ylabel('R²' if metric_index == 0 else 'RMSE (cm/s)')
-    ax.grid(alpha=0.25)
-    ax.legend(fontsize=7)
 
-for column, metric_index in [(0, 1), (1, 2)]:
-    ax = axes[1, column]
-    for name, label, style in [('bank_off', 'OFF bank', '-'), ('bank_on', 'ON bank', '--'),
-                               ('cal_on', 'ON calibration', '-.')]:
-        xs = [row[0] for row in knn[name]]
-        ys = [row[metric_index] for row in knn[name]]
-        ax.plot(xs, ys, style, marker='o', color=COLORS['bank' if 'bank' in name else 'cal'],
-                label=label)
-    ax.set_xscale('log')
-    ax.set_xlabel('KNN neighbours k')
-    ax.set_ylabel('R²' if metric_index == 1 else 'RMSE (cm/s)')
-    ax.grid(alpha=0.25)
-    ax.legend(fontsize=7)
+def plot_knn(ax_r2, ax_rmse):
+    """KNN neighbour sweep, split by the bank the neighbours come from."""
+    rows = [
+        ('bank_off', '-',  COLORS['bank'], 'k-NN, OFF bank (17,568 clean windows)'),
+        ('bank_on',  '--', COLORS['bank'], 'k-NN, ON bank'),
+        ('cal_on',   '-.', COLORS['cal'],  'k-NN, ON calibration (10 trials)'),
+    ]
+    for ax, metric_index, ylabel in [
+            (ax_r2, 1, 'validation R2'),
+            (ax_rmse, 2, 'validation RMSE (cm/s)')]:
+        for name, style, color, label in rows:
+            xs = [row[0] for row in knn[name]]
+            ys = [row[metric_index] for row in knn[name]]
+            ax.plot(xs, ys, style, marker='o', ms=3.5, lw=1.4,
+                    color=color, label=label)
+        ax.set_xscale('log')
+        ax.axvline(200, color='k', linestyle=':', lw=0.9)
+        ax.set_xlabel('number of neighbours k')
+        ax.set_ylabel(ylabel)
+        ax.grid(alpha=0.25)
 
-fig.text(0.5, 0.015,
-         'Current code tunes on ON validation sessions. OFF curves show the no-stimulation split. Ridge curves are raw; PARRM overlaps.',
-         ha='center', fontsize=8.5, color='#5c6670')
-fig.tight_layout(rect=[0, 0.04, 1, 0.92])
+
+# ---------------------------------------------------------------- separate figures
+fig, axes = plt.subplots(1, 2, figsize=(9.2, 3.9), facecolor='white')
+plot_ridge(axes[0], axes[1])
+fig.suptitle('Ridge regression: $\\mu$ sweep (2,800 causal features)',
+             fontsize=13, weight='bold')
+handles, labels = axes[0].get_legend_handles_labels()
+fig.legend(handles, labels, loc='lower center', bbox_to_anchor=(0.5, 0.055),
+           ncol=2, fontsize=7, frameon=False)
+fig.text(0.5, 0.008,
+         'Selection uses mean validation R2; the dotted line is the selected $\\mu = 10^5$. '
+         'PARRM and raw OFF curves overlap.',
+         ha='center', va='bottom', fontsize=7.5, color='#5c6670')
+fig.tight_layout(rect=[0, 0.16, 1, 0.95])
+fig.savefig('reports/figures/fig_ridge_mu_sweep.png', dpi=180, facecolor='white')
+plt.close(fig)
+
+fig, axes = plt.subplots(1, 2, figsize=(9.2, 3.9), facecolor='white')
+plot_knn(axes[0], axes[1])
+fig.suptitle('k-NN: neighbour-count sweep (distance-weighted, 2,800 causal features)',
+             fontsize=13, weight='bold')
+handles, labels = axes[0].get_legend_handles_labels()
+fig.legend(handles, labels, loc='lower center', bbox_to_anchor=(0.5, 0.055),
+           ncol=3, fontsize=7, frameon=False)
+fig.text(0.5, 0.008,
+         'Selection uses mean validation R2; the dotted line is k = 200 for the OFF bank.',
+         ha='center', va='bottom', fontsize=7.5, color='#5c6670')
+fig.tight_layout(rect=[0, 0.16, 1, 0.95])
+fig.savefig('reports/figures/fig_knn_neighbor_sweep.png', dpi=180, facecolor='white')
+plt.close(fig)
+
+# ---------------------------------------------------------------- combined figure (backwards compatible)
+fig, axes = plt.subplots(2, 2, figsize=(11.5, 7.8), facecolor='white')
+plot_ridge(axes[0, 0], axes[0, 1])
+plot_knn(axes[1, 0], axes[1, 1])
+axes[0, 0].set_title('Ridge regression: $\\mu$ sweep', fontsize=10)
+axes[0, 1].set_title('Ridge regression: $\\mu$ sweep', fontsize=10)
+axes[1, 0].set_title('k-NN: neighbour sweep', fontsize=10)
+axes[1, 1].set_title('k-NN: neighbour sweep', fontsize=10)
+axes[0, 0].legend(fontsize=5.6, frameon=True, framealpha=0.9, loc='upper left')
+axes[1, 0].legend(fontsize=5.6, frameon=True, framealpha=0.9, loc='upper left')
+fig.suptitle('Hyperparameter sweeps: Ridge and k-NN', fontsize=14, weight='bold')
+fig.tight_layout(rect=[0, 0.04, 1, 0.95])
 fig.savefig('reports/fig_parameter_sweeps.png', dpi=180, facecolor='white')
 plt.close(fig)
+
+print('wrote reports/figures/fig_ridge_mu_sweep.png')
+print('wrote reports/figures/fig_knn_neighbor_sweep.png')
 print('wrote reports/fig_parameter_sweeps.png')

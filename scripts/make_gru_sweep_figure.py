@@ -51,7 +51,7 @@ def main():
                 label=f'{layers} layer{"s" if layers > 1 else ""}, dropout {dropout:.1f}')
 
     winner = sweep.loc[sweep.val_r2.idxmax()]
-    ax.axhspan(winner.val_r2 - 0.011, winner.val_r2 + 0.011, color='#c62828', alpha=0.07,
+    ax.axhspan(winner.val_r2 - 0.014, winner.val_r2 + 0.014, color='#c62828', alpha=0.07,
                zorder=0)
     ax.plot(winner.hidden, winner.val_r2, marker='*', markersize=17, color='#c62828',
             markeredgecolor='white', markeredgewidth=0.8, zorder=5)
@@ -62,7 +62,7 @@ def main():
                 color='#8b1a1a',
                 arrowprops=dict(arrowstyle='-', color='#c62828', linewidth=0.9,
                                 shrinkA=2, shrinkB=7))
-    ax.text(widths[0] * 1.06, winner.val_r2 - 0.011, 'shaded: $\\pm0.011$ seed spread',
+    ax.text(widths[0] * 1.06, winner.val_r2 - 0.014, 'shaded: $\\pm0.014$ seed spread',
             fontsize=7.4, color='#8b1a1a', va='top')
 
     ax.set_xscale('log', base=2)
@@ -79,7 +79,7 @@ def main():
 
     fig.text(0.01, 0.012,
              'One seed, three held-off stimulation-off validation days, 12 settings.\n'
-             'Winner beats 256 units + dropout 0.2 by $+0.003$, inside the $\\pm0.011$ '
+             'Winner beats 256 units + dropout 0.2 by $+0.003$, inside the $\\pm0.014$ '
              'seed spread: the top two are not separable.',
              fontsize=7.0, color='#5c6670', va='bottom', linespacing=1.45)
 
