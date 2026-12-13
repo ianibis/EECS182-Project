@@ -24,10 +24,10 @@ def feature_root(root):
 
 def data_paths(root):
     features = feature_root(root)
-    if (root / 'export_outputs').is_dir():
-        exports = root / 'export_outputs'
-        parrm = root / 'parrm_outputs' / 'parrm_h5'
-        kinematics = root / 'kinematics_v3' / 'bins50ms'
+    if (features / 'export_outputs').is_dir():
+        exports = features / 'export_outputs'
+        parrm = features / 'parrm_outputs' / 'parrm_h5'
+        kinematics = features / 'kinematics_v3' / 'bins50ms'
         export_dir, trial_dir = exports / 'h5_export_outputs', exports / 'trials'
     else:
         exports = features / 'exports'
