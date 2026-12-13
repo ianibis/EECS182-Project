@@ -1,0 +1,21 @@
+{
+ "method": "eegnet_dora",
+ "setting": "matched",
+ "use_dora": true,
+ "rank": 8,
+ "epochs": 50,
+ "lora_alpha": 16,
+ "lora_dropout": 0.0,
+ "learning_rate": 0.001,
+ "lora_learning_rate": 0.001,
+ "lora_rank": 8,
+ "seeds": [
+  0,
+  1,
+  2,
+  3,
+  4
+ ],
+ "targets": "ungrouped Conv2d (temporal, pointwise, classifier)",
+ "source": "rank, epochs and learning rate of task 4.4 (LoRA's choice on training-split ON sessions); no DoRA-specific selection"
+}

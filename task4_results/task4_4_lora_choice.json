@@ -1,0 +1,64 @@
+{
+ "rank": 8,
+ "epochs": 50,
+ "lora_alpha": 16,
+ "lora_dropout": 0.0,
+ "learning_rate": 0.001,
+ "targets": "ungrouped Conv2d (temporal, pointwise, classifier)",
+ "score": 0.02936288352552539,
+ "criterion": "query R2 averaged over draws and seeds per session, sessions per k, then k",
+ "sessions": [
+  "Butters-250527-100956",
+  "Butters-250527-101749",
+  "Butters-250529-100443",
+  "Butters-250529-101950",
+  "Butters-250529-102830",
+  "Butters-250602-101949",
+  "Butters-250602-102701",
+  "Butters-250603-143150",
+  "Butters-250603-144025",
+  "Butters-250603-145511",
+  "Butters-250605-101832",
+  "Butters-250605-102648",
+  "Butters-250605-104140",
+  "Butters-250611-101406",
+  "Butters-250611-102248",
+  "Butters-250611-103117",
+  "Butters-250611-103944",
+  "Butters-250620-094859",
+  "Butters-250620-095923",
+  "Butters-250620-101406",
+  "Butters-250623-102558",
+  "Butters-250623-103410",
+  "Butters-250623-104856",
+  "Butters-250630-103629",
+  "Butters-250701-102433",
+  "Butters-250708-095308",
+  "Butters-250711-102827",
+  "Butters-250711-103614"
+ ],
+ "ks": [
+  2,
+  5,
+  10,
+  20
+ ],
+ "ranks": [
+  2,
+  4,
+  8
+ ],
+ "epoch_grid": [
+  25,
+  50,
+  100,
+  200
+ ],
+ "seeds": [
+  0,
+  1,
+  2,
+  3,
+  4
+ ]
+}
