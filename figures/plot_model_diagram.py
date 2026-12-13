@@ -1,7 +1,5 @@
-"""Draw the decoder input, model, and output using one real trial."""
-
-import os
 import sys
+from pathlib import Path
 
 import matplotlib
 matplotlib.use('Agg')
@@ -9,44 +7,44 @@ import matplotlib.pyplot as plt
 import numpy as np
 from matplotlib.patches import Circle, Ellipse, FancyArrowPatch, FancyBboxPatch, Rectangle
 
-ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-sys.path.insert(0, ROOT)
-os.chdir(ROOT)
-
-import EECS182_NHP_data_loader as L
-import EECS182_NHP_features as F
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT))
+import EECS182_NHP_data_loader as loader
+import EECS182_NHP_features as features
 
 SESSION = 'Butters-250522-095740'
 TRIAL = 5
-BIN_S = L.BIN_S
+BIN_S = loader.BIN_S
 PRE, POST = 0.5, 1.5
 
-P = L.Paths(
-    root=os.path.join(ROOT, 'data'),
-    export_dir=os.path.join(ROOT, 'data', 'export_outputs', 'h5_export_outputs'),
-    trial_dir=os.path.join(ROOT, 'data', 'export_outputs', 'trials'),
-    parrm_dir=os.path.join(ROOT, 'data', 'parrm_outputs', 'parrm_h5'),
-    kin_dir=os.path.join(ROOT, 'data', 'kinematics_v3', 'bins50ms'),
+DATA = ROOT / 'data'
+PATHS = loader.Paths(
+    root=str(DATA),
+    export_dir=str(DATA / 'export_outputs' / 'h5_export_outputs'),
+    trial_dir=str(DATA / 'export_outputs' / 'trials'),
+    parrm_dir=str(DATA / 'parrm_outputs' / 'parrm_h5'),
+    kin_dir=str(DATA / 'kinematics_v3' / 'bins50ms'),
 )
-MANIFEST = L.load_manifest(P, os.path.join(ROOT, 'EECS182_data_manifest.csv'))
-SESSION_DATA = L.load_session(SESSION, P, with_lfp=True, manifest=MANIFEST)
-KIN = L.load_kinematics(SESSION, P)
-EXAMPLE = L.trial_examples(SESSION_DATA, KIN, trials=[TRIAL], pre=PRE, post=POST)[0]
-RAW = EXAMPLE['lfp']  # (channels, bins, samples per bin)
-Y = EXAMPLE['kin'].astype(float)  # (bins, 2)
+MANIFEST = loader.load_manifest(PATHS, str(ROOT / 'EECS182_data_manifest.csv'))
+SESSION_DATA = loader.load_session(SESSION, PATHS, with_lfp=True, manifest=MANIFEST)
+KINEMATICS = loader.load_kinematics(SESSION, PATHS)
+EXAMPLE = loader.trial_examples(SESSION_DATA, KINEMATICS, trials=[TRIAL], pre=PRE, post=POST)[0]
+TRIAL_LFP = EXAMPLE['lfp']  # (channels, bins, samples per bin)
+TRIAL_VELOCITY = EXAMPLE['kin'].astype(float)
 BIN_IDS = EXAMPLE['bin_id']
 
-FEATURES = F.load_features(SESSION, P, 'export_none', normalize=False)
+SESSION_FEATURES = features.load_features(SESSION, PATHS, 'export_none', normalize=False)
+CHANNEL_COUNT = len(SESSION_FEATURES['channel_ids'])
 TRIAL_ROW = SESSION_DATA.trials[SESSION_DATA.trials.trial == TRIAL]
-X0, _, VALID0, _ = F.trial_arrays(FEATURES, TRIAL_ROW, KIN, n_lags=0)
-X0 = X0[0].reshape(len(BIN_IDS), len(FEATURES['channel_ids']), len(F.FEATURE_NAMES))
-SPEED = np.linalg.norm(Y, axis=1)
-CANDIDATES = np.flatnonzero(VALID0[0])
-BIN_INDEX = int(CANDIDATES[np.argmax(SPEED[CANDIDATES])])
+BIN_FEATURES, _, VALID_BINS, _ = features.trial_arrays(SESSION_FEATURES, TRIAL_ROW, KINEMATICS, n_lags=0)
+BIN_FEATURES = BIN_FEATURES[0].reshape(len(BIN_IDS), CHANNEL_COUNT, len(features.FEATURE_NAMES))
+SPEED = np.linalg.norm(TRIAL_VELOCITY, axis=1)
+CANDIDATES = np.flatnonzero(VALID_BINS[0])
+FASTEST_BIN = int(CANDIDATES[np.argmax(SPEED[CANDIDATES])])
 
-TIME = np.arange(len(BIN_IDS)) * BIN_S - PRE
-SAMPLE_TIME = np.linspace(-PRE, POST, RAW.shape[1] * RAW.shape[2], endpoint=False)
-KEEP_IDS = set(int(v) for v in FEATURES['channel_ids'])
+BIN_TIME = np.arange(len(BIN_IDS)) * BIN_S - PRE
+SAMPLE_TIME = np.linspace(-PRE, POST, TRIAL_LFP.shape[1] * TRIAL_LFP.shape[2], endpoint=False)
+RECORDED_CHANNEL_IDS = set(int(v) for v in SESSION_FEATURES['channel_ids'])
 COLORS = {'blue': '#2f5d8a', 'orange': '#d9772a', 'green': '#2f7d5c', 'grey': '#5c6670'}
 
 
@@ -59,12 +57,12 @@ def add_box(ax, x, y, w, h, title, body, color='#eef3f7'):
             color='#1c1c1c')
 
 
-def arrow(ax, start, end):
+def draw_arrow(ax, start, end):
     ax.add_patch(FancyArrowPatch(start, end, arrowstyle='-|>', mutation_scale=14,
                                  linewidth=1.4, color=COLORS['grey']))
 
 
-def electrode_grid(ax, active_ids):
+def draw_electrode_grid(ax, active_ids):
     ax.set_aspect('equal')
     ax.axis('off')
     ax.add_patch(Ellipse((3.5, 3.5), 8.6, 8.6, fill=False, linewidth=1.2,
@@ -82,7 +80,7 @@ def electrode_grid(ax, active_ids):
     ax.set_title('64-pad epidural array\n35 fixed channels shown in orange', fontsize=9)
 
 
-def pipeline():
+def plot_pipeline():
     fig = plt.figure(figsize=(15, 4.9), facecolor='white')
     ax = fig.add_axes([0, 0, 1, 1])
     ax.set_xlim(0, 1)
@@ -130,64 +128,55 @@ def pipeline():
     for left, right in zip(boxes[:-1], boxes[1:]):
         x0 = left[0] + width + 0.004
         x1 = right[0] - 0.004
-        arrow(ax, (x0, 0.44), (x1, 0.44))
+        draw_arrow(ax, (x0, 0.44), (x1, 0.44))
 
     ax.text(0.5, 0.075,
             'Input shapes: Ridge / KNN / MLP (40, 2800).  GRU (40, 280).  '
             'EEGNet (35, 2000).  Target (40, 2).',
             ha='center', fontsize=9, color=COLORS['grey'])
 
-    fig.savefig('reports/model_pipeline.png', dpi=200, facecolor='white')
+    fig.savefig(ROOT / 'reports' / 'model_pipeline.png', dpi=200, facecolor='white')
     plt.close(fig)
 
 
-def FEATURES_BLOCK():
-    block = FEATURES_BIN()
-    mean = np.nanmean(block, axis=0)
-    scale = np.nanstd(block, axis=0)
-    scale = np.where(scale > 0, scale, 1)
-    return (block - mean) / scale
-
-
-def FEATURES_BIN():
-    return X0[BIN_INDEX]
-
-
-def input_figure():
+def plot_inputs():
     fig = plt.figure(figsize=(13, 9.4), facecolor='white')
     grid = fig.add_gridspec(3, 3, height_ratios=[1.1, 1, 1], hspace=0.62, wspace=0.30,
                             top=0.88, bottom=0.06, left=0.06, right=0.97)
 
     ax = fig.add_subplot(grid[0, 0])
-    electrode_grid(ax, KEEP_IDS)
+    draw_electrode_grid(ax, RECORDED_CHANNEL_IDS)
     ax.set_title('A. Where the voltages come from\n(8 x 8 schematic, 35 active pads)', fontsize=9)
 
     ax = fig.add_subplot(grid[0, 1:])
-    raw = RAW.reshape(len(FEATURES['channel_ids']), -1)
+    raw = TRIAL_LFP.reshape(CHANNEL_COUNT, -1)
     clip = np.nanpercentile(np.abs(raw), 98)
     image = ax.imshow(raw, aspect='auto', cmap='RdBu_r', vmin=-clip, vmax=clip,
-                      extent=[-PRE, POST, len(FEATURES['channel_ids']), 0])
+                      extent=[-PRE, POST, CHANNEL_COUNT, 0])
     ax.axvline(0, color='k', linewidth=0.9)
-    ax.axvspan(TIME[BIN_INDEX], TIME[BIN_INDEX] + BIN_S, color='#f2c14e', alpha=0.35)
+    ax.axvspan(BIN_TIME[FASTEST_BIN], BIN_TIME[FASTEST_BIN] + BIN_S, color='#f2c14e', alpha=0.35)
     ax.set_xlabel('time from go cue (s)')
     ax.set_ylabel('electrode')
     ax.set_title('B. One trial of raw voltage: 35 channels x 2,000 samples\n(stack trials -> a 3D tensor)', fontsize=9)
     fig.colorbar(image, ax=ax, shrink=0.85, label='microvolts')
 
     ax = fig.add_subplot(grid[1, 0])
-    for offset, channel in enumerate(np.linspace(0, len(FEATURES['channel_ids']) - 1, 4).astype(int)):
-        trace = RAW[channel].reshape(-1)
+    for offset, channel in enumerate(np.linspace(0, CHANNEL_COUNT - 1, 4).astype(int)):
+        trace = TRIAL_LFP[channel].reshape(-1)
         trace = trace - np.nanmedian(trace)
         trace = trace / (np.nanstd(trace) + 1e-9)
         ax.plot(SAMPLE_TIME, trace + offset * 2.6, linewidth=0.65, color=COLORS['blue'])
     ax.axvline(0, color='k', linewidth=0.8)
-    ax.axvline(TIME[BIN_INDEX], color='#f2c14e', linewidth=2)
+    ax.axvline(BIN_TIME[FASTEST_BIN], color='#f2c14e', linewidth=2)
     ax.set_xlabel('time from go cue (s)')
     ax.set_yticks([])
     ax.set_title('C. Four example voltage traces\n(offset for visibility)', fontsize=9)
 
     ax = fig.add_subplot(grid[1, 1])
-    block = FEATURES_BLOCK()
+    block = BIN_FEATURES[FASTEST_BIN]
+    mean = np.nanmean(block, axis=0)
+    scale = np.nanstd(block, axis=0)
+    block = (block - mean) / np.where(scale > 0, scale, 1)
     image = ax.imshow(block, aspect='auto', cmap='RdBu_r', vmin=-2, vmax=2)
     ax.set_xticks(range(8))
     ax.set_xticklabels(['LMP', '1-4', '4-8', '8-13', '13-30', '30-50', '70-110', '130-200'],
@@ -203,18 +192,18 @@ def input_figure():
     ax.set_title('E. The same 280 numbers as a vector\n(column-normalized)', fontsize=9)
 
     ax = fig.add_subplot(grid[2, 0:2])
-    ax.plot(TIME, Y[:, 0], color=COLORS['blue'], linewidth=1.4, label='vx, sideways')
-    ax.plot(TIME, Y[:, 1], color=COLORS['orange'], linewidth=1.4, label='vy, up-down')
+    ax.plot(BIN_TIME, TRIAL_VELOCITY[:, 0], color=COLORS['blue'], linewidth=1.4, label='vx, sideways')
+    ax.plot(BIN_TIME, TRIAL_VELOCITY[:, 1], color=COLORS['orange'], linewidth=1.4, label='vy, up-down')
     ax.axhline(0, color='k', linewidth=0.6)
     ax.axvline(0, color='k', linewidth=0.8)
-    ax.axvline(TIME[BIN_INDEX], color='#f2c14e', linewidth=2)
+    ax.axvline(BIN_TIME[FASTEST_BIN], color='#f2c14e', linewidth=2)
     ax.set_xlabel('time from go cue (s)')
     ax.set_ylabel('velocity (cm/s)')
     ax.set_title('F. Target: one velocity pair per 50 ms bin, shape (40, 2)', fontsize=9)
     ax.legend(frameon=False, fontsize=8)
 
     ax = fig.add_subplot(grid[2, 2])
-    position = np.cumsum(Y * BIN_S, axis=0)
+    position = np.cumsum(TRIAL_VELOCITY * BIN_S, axis=0)
     position -= position[0]
     ax.plot(position[:, 0], position[:, 1], color=COLORS['green'], linewidth=1.2)
     for index in range(0, len(position) - 1, 5):
@@ -226,12 +215,12 @@ def input_figure():
     ax.set_title('G. Velocity integrated into a path', fontsize=9)
 
     fig.suptitle(f'Inputs and outputs for one trial, session {SESSION}', fontsize=13, weight='bold', y=0.965)
-    fig.savefig('reports/input_visualisation.png', dpi=200, facecolor='white')
+    fig.savefig(ROOT / 'reports' / 'input_visualisation.png', dpi=200, facecolor='white')
     plt.close(fig)
 
 
 if __name__ == '__main__':
-    os.makedirs('reports', exist_ok=True)
-    pipeline()
-    input_figure()
+    (ROOT / 'reports').mkdir(exist_ok=True)
+    plot_pipeline()
+    plot_inputs()
     print('wrote reports/model_pipeline.png and reports/input_visualisation.png')

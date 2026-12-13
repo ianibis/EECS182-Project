@@ -1,25 +1,18 @@
-"""Draw the synthetic frequency augmentation used by the EEGNet + frequencies baseline.
-
-The top panel is the operation; the lower panels show a real stimulation-off
-training trial before and after a 3 Hz or 20 Hz sinusoid is added.  The 20 Hz trace
-uses the exact draw from ``task4.utils.add_synthetic_frequencies(train, seed=0)``;
-the 3 Hz trace is the same trial with an illustrative low-frequency sinusoid.
-"""
-
-import os
 import sys
+from pathlib import Path
 
+import matplotlib
+matplotlib.use("Agg")
 import matplotlib.pyplot as plt
 import numpy as np
-from matplotlib.patches import FancyArrowPatch, FancyBboxPatch
+from matplotlib.patches import FancyBboxPatch
 
-sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-from task4 import utils as U  # noqa: E402
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT))
+from task4 import utils
 
-OUT = os.path.join(
-    os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "reports", "figures"
-)
-os.makedirs(OUT, exist_ok=True)
+OUT = ROOT / "reports" / "figures"
+OUT.mkdir(parents=True, exist_ok=True)
 
 plt.rcParams.update(
     {
@@ -33,38 +26,37 @@ plt.rcParams.update(
     }
 )
 
-SESSION = U.STIMULATION_OFF_TRAINING_SESSIONS[0]
+SESSION = utils.STIMULATION_OFF_TRAINING_SESSIONS[0]
 TRIAL = 0
 CHANNEL = 28
-FS = U.SAMPLE_RATE_HZ
+SAMPLE_RATE = utils.SAMPLE_RATE_HZ
 
-dataset = U.load_lfp_dataset(SESSION, None)
+dataset = utils.load_lfp_dataset(SESSION, None)
 clean = dataset["features"][TRIAL, CHANNEL].astype(np.float64)
 n_samples = clean.size
-t = np.arange(n_samples) / FS - 0.5  # seconds relative to the go cue
-augmentation_time = np.arange(n_samples) / FS  # the code's time base
+seconds_from_go = np.arange(n_samples) / SAMPLE_RATE - 0.5
+# add_synthetic_frequencies measures time from trial start, not from the go cue
+seconds_from_start = np.arange(n_samples) / SAMPLE_RATE
 
-# Exact augmented trace for this trial and channel: the RNG starts at seed 0.
-single = {key: value[TRIAL : TRIAL + 1] for key, value in dataset.items()}
-actual = U.add_synthetic_frequencies(single, seed=0)["features"][0, CHANNEL].astype(
+single_trial = {key: value[TRIAL : TRIAL + 1] for key, value in dataset.items()}
+augmented = utils.add_synthetic_frequencies(single_trial, seed=0)["features"][0, CHANNEL].astype(
     np.float64
 )
-actual_sinusoid = actual - clean
+added_sinusoid = augmented - clean
 
-# Illustrative 3 Hz counterpart on the same trial (the real draw is 20 Hz).
-A3, G3, PHI3 = 1.5, 1.0, 0.0
-frequency3 = A3 * G3 * np.sin(2 * np.pi * 3.0 * augmentation_time + PHI3)
+AMPLITUDE_3HZ, GAIN_3HZ, PHASE_3HZ = 1.5, 1.0, 0.0
+sinusoid_3hz = AMPLITUDE_3HZ * GAIN_3HZ * np.sin(2 * np.pi * 3.0 * seconds_from_start + PHASE_3HZ)
 
-# Recover the actual first draw so the annotation can report it.
-gen = np.random.default_rng(0)
-f_actual = float(gen.choice(U.STIMULATION_FREQ_HZ))
-a_actual = float(gen.uniform(*U.STIMULATION_FREQ_MAG))
-phi_actual = float(gen.uniform(0, 2 * np.pi))
+# replay the seed-0 draws made inside add_synthetic_frequencies, for the annotation
+rng = np.random.default_rng(0)
+drawn_frequency = float(rng.choice(utils.STIMULATION_FREQ_HZ))
+drawn_amplitude = float(rng.uniform(*utils.STIMULATION_FREQ_MAG))
+drawn_phase = float(rng.uniform(0, 2 * np.pi))
 n_channels = dataset["features"].shape[1]
-gain_actual = float(gen.uniform(0.5, 1.5, size=(n_channels, 1))[CHANNEL, 0])
+drawn_gain = float(rng.uniform(0.5, 1.5, size=(n_channels, 1))[CHANNEL, 0])
 
 fig = plt.figure(figsize=(10.0, 7.2))
-gs = fig.add_gridspec(
+grid = fig.add_gridspec(
     3,
     2,
     height_ratios=[0.72, 1.0, 1.0],
@@ -76,10 +68,7 @@ gs = fig.add_gridspec(
     wspace=0.22,
 )
 
-# ---------------------------------------------------------------------------
-# (a) Operation
-# ---------------------------------------------------------------------------
-ax = fig.add_subplot(gs[0, :])
+ax = fig.add_subplot(grid[0, :])
 ax.set_xlim(0, 1)
 ax.set_ylim(0, 1)
 ax.axis("off")
@@ -95,11 +84,11 @@ box_style = dict(
 )
 clean_box = FancyBboxPatch((0.015, 0.46), 0.235, 0.36, edgecolor="0.45", **box_style)
 frequency_box = FancyBboxPatch((0.305, 0.46), 0.245, 0.36, edgecolor="#d95f02", **box_style)
-aug_box = FancyBboxPatch((0.615, 0.46), 0.285, 0.36, edgecolor="#1f77b4", **box_style)
-param_box = FancyBboxPatch(
+augmented_box = FancyBboxPatch((0.615, 0.46), 0.285, 0.36, edgecolor="#1f77b4", **box_style)
+parameter_box = FancyBboxPatch(
     (0.015, 0.0), 0.885, 0.40, edgecolor="0.65", linestyle="--", **box_style
 )
-for patch in (clean_box, frequency_box, aug_box, param_box):
+for patch in (clean_box, frequency_box, augmented_box, parameter_box):
     ax.add_patch(patch)
 
 ax.text(0.132, 0.755, "Clean training trial", ha="center", va="center", fontsize=8.5)
@@ -215,27 +204,24 @@ ax.text(
     color="0.35",
 )
 
-# ---------------------------------------------------------------------------
-# Signal panels
-# ---------------------------------------------------------------------------
-display_t = -0.5, 1.5
-go_kw = dict(color="0.55", linewidth=0.8, linestyle=":")
-clean_kw = dict(color="0.45", linewidth=0.8, alpha=0.9)
+DISPLAY_SECONDS = -0.5, 1.5
+GO_CUE_STYLE = dict(color="0.55", linewidth=0.8, linestyle=":")
+CLEAN_STYLE = dict(color="0.45", linewidth=0.8, alpha=0.9)
 
 
-def setup_signal_axis(ax, title, xlim=display_t):
+def setup_signal_axis(ax, title, xlim=DISPLAY_SECONDS):
     ax.set_xlim(*xlim)
     ax.set_title(title, loc="left")
     ax.set_xlabel("time from go cue (s)")
     ax.set_ylabel("robust $z$")
-    ax.axvline(0, **go_kw)
+    ax.axvline(0, **GO_CUE_STYLE)
     ax.grid(axis="y", color="0.92", linewidth=0.5)
     ax.set_axisbelow(True)
 
 
-ax_clean = fig.add_subplot(gs[1, 0])
+ax_clean = fig.add_subplot(grid[1, 0])
 setup_signal_axis(ax_clean, "(b) Clean trial from the training split")
-ax_clean.plot(t, clean, color="0.30", linewidth=0.75)
+ax_clean.plot(seconds_from_go, clean, color="0.30", linewidth=0.75)
 ax_clean.text(
     0.98,
     0.04,
@@ -251,20 +237,20 @@ ax_clean.text(
     0.255, 0.94, "go cue", transform=ax_clean.transAxes, color="0.45", fontsize=6.8
 )
 
-ax3 = fig.add_subplot(gs[1, 1])
-setup_signal_axis(ax3, "(c) Same trial + illustrative 3 Hz sinusoid")
-ax3.plot(t, clean, **clean_kw)
-ax3.plot(t, clean + frequency3, color="#1f77b4", linewidth=0.8, label="augmented")
-ax3.plot(
-    t,
-    frequency3,
+ax_3hz = fig.add_subplot(grid[1, 1])
+setup_signal_axis(ax_3hz, "(c) Same trial + illustrative 3 Hz sinusoid")
+ax_3hz.plot(seconds_from_go, clean, **CLEAN_STYLE)
+ax_3hz.plot(seconds_from_go, clean + sinusoid_3hz, color="#1f77b4", linewidth=0.8, label="augmented")
+ax_3hz.plot(
+    seconds_from_go,
+    sinusoid_3hz,
     color="#1f77b4",
     linewidth=0.7,
     linestyle="--",
     alpha=0.55,
     label="added sinusoid (offset 0)",
 )
-ax3.legend(
+ax_3hz.legend(
     loc="lower right",
     frameon=True,
     framealpha=0.88,
@@ -274,11 +260,11 @@ ax3.legend(
     columnspacing=0.8,
     borderaxespad=0.2,
 )
-ax3.text(
+ax_3hz.text(
     0.02,
     0.96,
     r"$A=1.5$ z, $g_c=1.0$, $f=3$ Hz",
-    transform=ax3.transAxes,
+    transform=ax_3hz.transAxes,
     ha="left",
     va="top",
     fontsize=7.0,
@@ -286,20 +272,20 @@ ax3.text(
     bbox=dict(facecolor="white", edgecolor="none", alpha=0.88, pad=1.5),
 )
 
-ax20 = fig.add_subplot(gs[2, 0])
-setup_signal_axis(ax20, "(d) Actual draw for this trial: 20 Hz sinusoid")
-ax20.plot(t, clean, **clean_kw)
-ax20.plot(t, actual, color="#d62728", linewidth=0.8, label="augmented")
-ax20.plot(
-    t,
-    actual_sinusoid,
+ax_20hz = fig.add_subplot(grid[2, 0])
+setup_signal_axis(ax_20hz, "(d) Actual draw for this trial: 20 Hz sinusoid")
+ax_20hz.plot(seconds_from_go, clean, **CLEAN_STYLE)
+ax_20hz.plot(seconds_from_go, augmented, color="#d62728", linewidth=0.8, label="augmented")
+ax_20hz.plot(
+    seconds_from_go,
+    added_sinusoid,
     color="#d62728",
     linewidth=0.7,
     linestyle="--",
     alpha=0.55,
     label="added sinusoid (offset 0)",
 )
-ax20.legend(
+ax_20hz.legend(
     loc="lower right",
     frameon=True,
     framealpha=0.88,
@@ -309,11 +295,11 @@ ax20.legend(
     columnspacing=0.8,
     borderaxespad=0.2,
 )
-ax20.text(
+ax_20hz.text(
     0.02,
     0.96,
-    rf"$f={f_actual:.0f}$ Hz, $A={a_actual:.2f}$ z, $\phi={phi_actual:.2f}$ rad, $g_c={gain_actual:.2f}$",
-    transform=ax20.transAxes,
+    rf"$f={drawn_frequency:.0f}$ Hz, $A={drawn_amplitude:.2f}$ z, $\phi={drawn_phase:.2f}$ rad, $g_c={drawn_gain:.2f}$",
+    transform=ax_20hz.transAxes,
     ha="left",
     va="top",
     fontsize=7.0,
@@ -322,16 +308,13 @@ ax20.text(
 )
 
 
-# ---------------------------------------------------------------------------
-# Zoom: the added sinusoid is the only difference
-# ---------------------------------------------------------------------------
-axz = fig.add_subplot(gs[2, 1])
-zoom = (t >= -0.10) & (t <= 0.15)
-setup_signal_axis(axz, "(e) Zoom on 0.25 s: clean vs augmented", xlim=(-0.10, 0.15))
-axz.plot(t[zoom], clean[zoom], color="0.30", linewidth=0.9, label="clean")
-axz.plot(t[zoom], (clean + frequency3)[zoom], color="#1f77b4", linewidth=1.0, label="+ 3 Hz")
-axz.plot(t[zoom], actual[zoom], color="#d62728", linewidth=1.0, label="+ 20 Hz")
-axz.legend(
+ax_zoom = fig.add_subplot(grid[2, 1])
+zoom = (seconds_from_go >= -0.10) & (seconds_from_go <= 0.15)
+setup_signal_axis(ax_zoom, "(e) Zoom on 0.25 s: clean vs augmented", xlim=(-0.10, 0.15))
+ax_zoom.plot(seconds_from_go[zoom], clean[zoom], color="0.30", linewidth=0.9, label="clean")
+ax_zoom.plot(seconds_from_go[zoom], (clean + sinusoid_3hz)[zoom], color="#1f77b4", linewidth=1.0, label="+ 3 Hz")
+ax_zoom.plot(seconds_from_go[zoom], augmented[zoom], color="#d62728", linewidth=1.0, label="+ 20 Hz")
+ax_zoom.legend(
     loc="lower right",
     frameon=True,
     framealpha=0.88,
@@ -340,12 +323,12 @@ axz.legend(
     handlelength=1.2,
     borderaxespad=0.2,
 )
-axz.set_ylim(
-    min(clean[zoom].min(), actual[zoom].min(), (clean + frequency3)[zoom].min()) - 0.4,
-    max(clean[zoom].max(), actual[zoom].max(), (clean + frequency3)[zoom].max()) + 0.4,
+ax_zoom.set_ylim(
+    min(clean[zoom].min(), augmented[zoom].min(), (clean + sinusoid_3hz)[zoom].min()) - 0.4,
+    max(clean[zoom].max(), augmented[zoom].max(), (clean + sinusoid_3hz)[zoom].max()) + 0.4,
 )
 
-fig.savefig(os.path.join(OUT, "synthetic_frequency_augmentation.png"), dpi=300, bbox_inches="tight")
-fig.savefig(os.path.join(OUT, "synthetic_frequency_augmentation.pdf"), bbox_inches="tight")
-print("wrote", os.path.join(OUT, "synthetic_frequency_augmentation.png"))
-print("wrote", os.path.join(OUT, "synthetic_frequency_augmentation.pdf"))
+fig.savefig(OUT / "synthetic_frequency_augmentation.png", dpi=300, bbox_inches="tight")
+fig.savefig(OUT / "synthetic_frequency_augmentation.pdf", bbox_inches="tight", metadata={"CreationDate": None})
+print("wrote", OUT / "synthetic_frequency_augmentation.png")
+print("wrote", OUT / "synthetic_frequency_augmentation.pdf")

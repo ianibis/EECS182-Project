@@ -1,13 +1,5 @@
-"""Held-out evaluation metrics (MSE, R2, Pearson r) for every baseline, per day.
-
-All metrics are computed on the fixed 30-trial stimulated query set. Sessions
-are scored independently, then averaged within the five test days. Ridge and
-k-NN are refit per session for the adapted rows; the fixed rows use the
-stimulation-off training data only.
-"""
-
-import os
 import sys
+from pathlib import Path
 
 import matplotlib
 matplotlib.use('Agg')
@@ -16,126 +8,16 @@ import numpy as np
 import pandas as pd
 import torch
 
-ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-sys.path.insert(0, os.path.join(ROOT, 'task4'))
-os.chdir(ROOT)
-import utils as U
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT))
+from task4 import utils
 
-OUT_BY_DAY = os.path.join('results', 'eval_metrics_by_day.csv')
-OUT_PER_SESSION = os.path.join('results', 'eval_metrics_per_session.csv')
-FIG_LOSS = os.path.join('reports', 'figures', 'fig_eval_loss_by_day.png')
-FIG_R2 = os.path.join('reports', 'figures', 'fig_eval_r2_by_day.png')
-FIG_R = os.path.join('reports', 'figures', 'fig_eval_r_by_day.png')
+CHECKPOINTS = ROOT / 'task4' / 'checkpoints'
+BY_DAY_CSV = ROOT / 'reports' / 'eval_metrics_by_day.csv'
+PER_SESSION_CSV = ROOT / 'reports' / 'eval_metrics_per_session.csv'
+FIGURES = ROOT / 'reports' / 'figures'
 SEEDS = [0, 1, 2, 3, 4]
-
-plt.rcParams.update({'font.size': 8, 'axes.titlesize': 9, 'axes.labelsize': 8,
-                     'axes.spines.top': False, 'axes.spines.right': False})
-
-
-def metrics(y, pred):
-    return dict(
-        mse=float(np.mean((y - pred) ** 2)),
-        r2=float(np.mean(U.r2_per_target(y, pred))),
-        pearson_r=pearson_r(y, pred),
-    )
-
-
-def pearson_r(y, pred):
-    values = []
-    for column in range(y.shape[1]):
-        y_column = y[:, column] - np.mean(y[:, column])
-        p_column = pred[:, column] - np.mean(pred[:, column])
-        denominator = np.sqrt(np.sum(y_column ** 2) * np.sum(p_column ** 2))
-        if denominator > 1e-12:
-            values.append(float(np.sum(y_column * p_column) / denominator))
-    return float(np.mean(values)) if values else float('nan')
-
-
-sessions = sorted(U.sessions_in_split('test', U.STIMULATION_ON))
-calibration = U.SPLITS['calibration']
-
-# Fixed tabular models: ridge and k-NN use stimulation-off training windows only.
-X_train, y_train = U.stack_session_bin_rows(
-    U.STIMULATION_OFF_TRAINING_SESSIONS, 'train', 'export_none', U.LAG_COUNT)
-ridge_fixed = U.RidgeRegressor(1e5).fit(X_train, y_train)
-knn_fixed = U.KNNRegressor(200).fit(X_train, y_train)
-
-mlp = U.MLPRegressor(X_train.shape[1])
-mlp.load_state_dict(torch.load('results/checkpoints/mlp_seed0.pt',
-                               map_location='cpu', weights_only=True))
-mlp.eval()
-
-gru_models = []
-for seed in SEEDS:
-    model = U.GRURegressor(280, hidden=256, layers=1, dropout=0.0)
-    model.load_state_dict(torch.load(
-        f'results/checkpoints/gru_h256_seed{seed}.pt', map_location='cpu',
-        weights_only=True))
-    model.eval()
-    gru_models.append(model)
-
-eegnet_models = [U.load_eegnet_checkpoint(f'task4_2_eegnet_seed{seed}')
-                 for seed in SEEDS]
-eegnet_freq_models = [
-    U.load_eegnet_checkpoint(f'task4_2_eegnet_synthetic_frequencies_seed{seed}')
-    for seed in SEEDS]
-
-rows = []
-for session in sessions:
-    day = session.split('-')[1]
-    query = U.load_split_dataset(session, 'query', 'export_none', U.LAG_COUNT)
-    X_query, y_query = U.valid_bin_rows(query)
-    subset = calibration[session]['subsets']['20'][0]
-    X_cal, y_cal = U.load_calibration_bin_rows(
-        session, subset, calibration[session]['pool'], 'export_none', U.LAG_COUNT)
-
-    ridge_refit = U.RidgeRegressor(1e5).fit(X_cal, y_cal)
-    knn_refit = U.KNNRegressor(min(200, len(X_cal))).fit(X_cal, y_cal)
-
-    tabular = {
-        'Ridge (raw, no adapt)': ridge_fixed.predict(X_query),
-        'Ridge (raw, refit k=20)': ridge_refit.predict(X_query),
-        'k-NN (OFF bank)': knn_fixed.predict(X_query),
-        'k-NN (in-context k=20)': knn_refit.predict(X_query),
-        'MLP (random seed 0)': U.predict(mlp, X_query),
-        'Reference: session-mean predictor': np.tile(y_cal.mean(axis=0), (len(X_query), 1)),
-    }
-    for label, pred in tabular.items():
-        rows.append(dict(session=session, day=day, model=label,
-                         n_bins=len(y_query), **metrics(y_query, pred)))
-
-    gru_query = U.load_split_dataset(session, 'query', 'export_none', 0)
-    gru_pred = np.mean([U.predict_trial_bins(model, gru_query)
-                        for model in gru_models], axis=0)
-    valid = gru_query['valid_bins']
-    rows.append(dict(session=session, day=day,
-                     model='GRU 256 (5-random-seed ensemble)',
-                     n_bins=int(valid.sum()),
-                     **metrics(gru_query['targets'][valid], gru_pred[valid])))
-
-    eeg_query = U.load_lfp_split(session, 'query')
-    eeg_pred = np.mean([U.predict_trial_bins(model, eeg_query)
-                        for model in eegnet_models], axis=0)
-    eeg_freq_pred = np.mean([U.predict_trial_bins(model, eeg_query)
-                             for model in eegnet_freq_models], axis=0)
-    valid = eeg_query['valid_bins']
-    for label, pred in [
-            ('EEGNet (5-random-seed ensemble)', eeg_pred),
-            ('EEGNet + frequency augmentation (5-random-seed ensemble)', eeg_freq_pred)]:
-        rows.append(dict(session=session, day=day, model=label,
-                         n_bins=int(valid.sum()),
-                         **metrics(eeg_query['targets'][valid], pred[valid])))
-
-    print(session, 'done', flush=True)
-
-frame = pd.DataFrame(rows)
-frame.to_csv(OUT_PER_SESSION, index=False)
-by_day = (frame.groupby(['day', 'model'], as_index=False)[['mse', 'r2', 'pearson_r']]
-          .mean())
-by_day.to_csv(OUT_BY_DAY, index=False)
-print(by_day.to_string(index=False))
-
-order = [
+MODEL_ORDER = [
     'Reference: session-mean predictor',
     'Ridge (raw, no adapt)',
     'Ridge (raw, refit k=20)',
@@ -146,7 +28,7 @@ order = [
     'EEGNet + frequency augmentation (5-random-seed ensemble)',
     'GRU 256 (5-random-seed ensemble)',
 ]
-style = {
+MODEL_STYLE = {
     'Reference: session-mean predictor': ('black', ':', 'D'),
     'Ridge (raw, no adapt)': ('#6baed6', '--', 'o'),
     'Ridge (raw, refit k=20)': ('#1f4e79', '-', 'o'),
@@ -157,15 +39,36 @@ style = {
     'EEGNet + frequency augmentation (5-random-seed ensemble)': ('#d9772a', '-', 'P'),
     'GRU 256 (5-random-seed ensemble)': ('#9467bd', '-', 'X'),
 }
-days = sorted(frame.day.unique())
+
+plt.rcParams.update({'font.size': 8, 'axes.titlesize': 9, 'axes.labelsize': 8,
+                     'axes.spines.top': False, 'axes.spines.right': False})
+
+
+def score(measured, predicted):
+    return dict(
+        mse=float(np.mean((measured - predicted) ** 2)),
+        r2=float(np.mean(utils.r2_per_target(measured, predicted))),
+        pearson_r=pearson_r(measured, predicted),
+    )
+
+
+def pearson_r(measured, predicted):
+    values = []
+    for column in range(measured.shape[1]):
+        measured_centered = measured[:, column] - np.mean(measured[:, column])
+        predicted_centered = predicted[:, column] - np.mean(predicted[:, column])
+        denominator = np.sqrt(np.sum(measured_centered ** 2) * np.sum(predicted_centered ** 2))
+        if denominator > 1e-12:
+            values.append(float(np.sum(measured_centered * predicted_centered) / denominator))
+    return float(np.mean(values)) if values else float('nan')
 
 
 def plot_metric(metric, ylabel, title, out, zero_line=False):
     fig, ax = plt.subplots(figsize=(8.6, 4.6), facecolor='white')
-    for label in order:
+    for label in MODEL_ORDER:
         values = [by_day[(by_day.day == day) & (by_day.model == label)][metric].iloc[0]
                   for day in days]
-        color, linestyle, marker = style[label]
+        color, linestyle, marker = MODEL_STYLE[label]
         ax.plot(days, values, linestyle, marker=marker, color=color, lw=1.5,
                 ms=5, label=label)
     if zero_line:
@@ -186,10 +89,93 @@ def plot_metric(metric, ylabel, title, out, zero_line=False):
     print('wrote', out)
 
 
+sessions = sorted(utils.sessions_in_split('test', utils.STIMULATION_ON))
+calibration = utils.SPLITS['calibration']
+
+train_features, train_velocity = utils.stack_session_bin_rows(
+    utils.STIMULATION_OFF_TRAINING_SESSIONS, 'train', 'export_none', utils.LAG_COUNT)
+ridge_fixed = utils.RidgeRegressor(1e5).fit(train_features, train_velocity)
+knn_fixed = utils.KNNRegressor(200).fit(train_features, train_velocity)
+
+mlp = utils.MLPRegressor(train_features.shape[1])
+mlp.load_state_dict(torch.load(CHECKPOINTS / 'mlp_seed0.pt', map_location='cpu', weights_only=True))
+mlp.eval()
+
+gru_models = []
+for seed in SEEDS:
+    model = utils.GRURegressor(280, hidden=256, layers=1, dropout=0.0)
+    model.load_state_dict(torch.load(CHECKPOINTS / f'gru_h256_seed{seed}.pt',
+                                     map_location='cpu', weights_only=True))
+    model.eval()
+    gru_models.append(model)
+
+eegnet_models = [utils.load_eegnet_checkpoint(f'task4_2_eegnet_seed{seed}') for seed in SEEDS]
+eegnet_frequency_models = [
+    utils.load_eegnet_checkpoint(f'task4_2_eegnet_synthetic_frequencies_seed{seed}')
+    for seed in SEEDS]
+
+rows = []
+for session in sessions:
+    day = session.split('-')[1]
+    query = utils.load_split_dataset(session, 'query', 'export_none', utils.LAG_COUNT)
+    query_features, query_velocity = utils.valid_bin_rows(query)
+    subset = calibration[session]['subsets']['20'][0]
+    calibration_features, calibration_velocity = utils.load_calibration_bin_rows(
+        session, subset, calibration[session]['pool'], 'export_none', utils.LAG_COUNT)
+
+    ridge_refit = utils.RidgeRegressor(1e5).fit(calibration_features, calibration_velocity)
+    knn_refit = utils.KNNRegressor(min(200, len(calibration_features))).fit(
+        calibration_features, calibration_velocity)
+
+    tabular_predictions = {
+        'Ridge (raw, no adapt)': ridge_fixed.predict(query_features),
+        'Ridge (raw, refit k=20)': ridge_refit.predict(query_features),
+        'k-NN (OFF bank)': knn_fixed.predict(query_features),
+        'k-NN (in-context k=20)': knn_refit.predict(query_features),
+        'MLP (random seed 0)': utils.predict(mlp, query_features),
+        'Reference: session-mean predictor': np.tile(calibration_velocity.mean(axis=0),
+                                                     (len(query_features), 1)),
+    }
+    for label, prediction in tabular_predictions.items():
+        rows.append(dict(session=session, day=day, model=label,
+                         n_bins=len(query_velocity), **score(query_velocity, prediction)))
+
+    sequence_query = utils.load_split_dataset(session, 'query', 'export_none', 0)
+    gru_prediction = np.mean([utils.predict_trial_bins(model, sequence_query)
+                              for model in gru_models], axis=0)
+    valid = sequence_query['valid_bins']
+    rows.append(dict(session=session, day=day,
+                     model='GRU 256 (5-random-seed ensemble)',
+                     n_bins=int(valid.sum()),
+                     **score(sequence_query['targets'][valid], gru_prediction[valid])))
+
+    lfp_query = utils.load_lfp_split(session, 'query')
+    eegnet_prediction = np.mean([utils.predict_trial_bins(model, lfp_query)
+                                 for model in eegnet_models], axis=0)
+    eegnet_frequency_prediction = np.mean([utils.predict_trial_bins(model, lfp_query)
+                                           for model in eegnet_frequency_models], axis=0)
+    valid = lfp_query['valid_bins']
+    for label, prediction in [
+            ('EEGNet (5-random-seed ensemble)', eegnet_prediction),
+            ('EEGNet + frequency augmentation (5-random-seed ensemble)', eegnet_frequency_prediction)]:
+        rows.append(dict(session=session, day=day, model=label,
+                         n_bins=int(valid.sum()),
+                         **score(lfp_query['targets'][valid], prediction[valid])))
+
+    print(session, 'done', flush=True)
+
+per_session = pd.DataFrame(rows)
+per_session.to_csv(PER_SESSION_CSV, index=False)
+by_day = per_session.groupby(['day', 'model'], as_index=False)[['mse', 'r2', 'pearson_r']].mean()
+by_day.to_csv(BY_DAY_CSV, index=False)
+print(by_day.to_string(index=False))
+days = sorted(per_session.day.unique())
+
 plot_metric('mse', 'evaluation loss (masked MSE, (cm/s)$^2$)',
-            'Held-out evaluation loss by test day (all baselines)', FIG_LOSS)
+            'Held-out evaluation loss by test day (all baselines)', FIGURES / 'fig_eval_loss_by_day.png')
 plot_metric('r2', 'held-out R$^2$',
-            'Held-out R$^2$ by test day (all baselines)', FIG_R2, zero_line=True)
+            'Held-out R$^2$ by test day (all baselines)', FIGURES / 'fig_eval_r2_by_day.png',
+            zero_line=True)
 plot_metric('pearson_r', 'held-out Pearson r',
-            'Held-out Pearson r by test day (all baselines)', FIG_R,
+            'Held-out Pearson r by test day (all baselines)', FIGURES / 'fig_eval_r_by_day.png',
             zero_line=True)

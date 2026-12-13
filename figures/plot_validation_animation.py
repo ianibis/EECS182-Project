@@ -1,7 +1,5 @@
-"""Animate predicted and measured velocity vectors on a held-out validation trial."""
-
-import os
 import sys
+from pathlib import Path
 
 import matplotlib
 matplotlib.use('Agg')
@@ -10,12 +8,9 @@ import numpy as np
 from matplotlib.animation import FuncAnimation, PillowWriter
 from matplotlib.patches import Circle
 
-ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-os.chdir(ROOT)
-
-sys.path.insert(0, os.path.join(ROOT, "task4"))
-import utils as U
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT))
+from task4 import utils
 
 SESSION = 'Butters-250523-095602'
 TRIAL = 43
@@ -24,24 +19,22 @@ PRE = 0.5
 COLORS = {'truth': '#2f5d8a', 'pred': '#d9772a', 'error': '#c0392b', 'grey': '#5c6670', 'gold': '#c99a2e'}
 
 
-def load_data():
-    dataset = U.load_split_dataset(SESSION, 'query', 'export_none', 9)
-    check = np.load('results/checkpoints/ridge_raw.npz')
-    W, intercept = check['coefficients'], check['intercept']
-    X = dataset['features'].astype(np.float64)
-    Y = dataset['targets'].astype(np.float64)
+def load_example_trial():
+    dataset = utils.load_split_dataset(SESSION, 'query', 'export_none', 9)
+    ridge = np.load(ROOT / 'task4' / 'checkpoints' / 'ridge_raw.npz')
+    velocity = dataset['targets'].astype(np.float64)
     valid = dataset['valid_bins']
-    prediction = X @ W + intercept
-    trial_index = int(np.flatnonzero(dataset['trials'] == TRIAL)[0])
-    session_r2 = U.mean_r2(Y, prediction, valid)
-    trial_r2 = U.mean_r2(Y[trial_index], prediction[trial_index], valid[trial_index])
-    return Y[trial_index], prediction[trial_index], valid[trial_index], session_r2, trial_r2
+    prediction = dataset['features'].astype(np.float64) @ ridge['coefficients'] + ridge['intercept']
+    trial = int(np.flatnonzero(dataset['trials'] == TRIAL)[0])
+    session_r2 = utils.mean_r2(velocity, prediction, valid)
+    trial_r2 = utils.mean_r2(velocity[trial], prediction[trial], valid[trial])
+    return velocity[trial], prediction[trial], valid[trial], session_r2, trial_r2
 
 
-def animate():
-    truth, predicted, valid, session_r2, trial_r2 = load_data()
+def save_animation():
+    measured, predicted, valid, session_r2, trial_r2 = load_example_trial()
     frames = np.flatnonzero(valid)
-    full_limit = max(1.12 * float(np.max(np.abs(truth[frames]))), 20.0)
+    full_limit = max(1.12 * float(np.max(np.abs(measured[frames]))), 20.0)
     zoom_limit = max(1.35 * float(np.max(np.abs(predicted[frames]))), 5.0)
 
     fig, (full_ax, zoom_ax) = plt.subplots(1, 2, figsize=(12, 6.4), facecolor='white',
@@ -93,38 +86,38 @@ def animate():
 
     def update(frame_number):
         index = int(frames[frame_number])
-        y = truth[index]
-        yhat = predicted[index]
+        measured_bin = measured[index]
+        predicted_bin = predicted[index]
         truth_arrow.set_offsets([0, 0])
-        truth_arrow.set_UVC(y[0], y[1])
+        truth_arrow.set_UVC(measured_bin[0], measured_bin[1])
         pred_arrow.set_offsets([0, 0])
-        pred_arrow.set_UVC(yhat[0], yhat[1])
+        pred_arrow.set_UVC(predicted_bin[0], predicted_bin[1])
         truth_zoom.set_offsets([0, 0])
-        truth_zoom.set_UVC(y[0], y[1])
+        truth_zoom.set_UVC(measured_bin[0], measured_bin[1])
         pred_zoom.set_offsets([0, 0])
-        pred_zoom.set_UVC(yhat[0], yhat[1])
+        pred_zoom.set_UVC(predicted_bin[0], predicted_bin[1])
         seen = frames[:frame_number + 1]
-        truth_trail.set_data(truth[seen, 0], truth[seen, 1])
+        truth_trail.set_data(measured[seen, 0], measured[seen, 1])
         pred_trail.set_data(predicted[seen, 0], predicted[seen, 1])
-        truth_dot.set_data([y[0]], [y[1]])
-        pred_dot.set_data([yhat[0]], [yhat[1]])
-        error_line.set_data([y[0], yhat[0]], [y[1], yhat[1]])
-        error_zoom.set_data([y[0], yhat[0]], [y[1], yhat[1]])
-        time = index * BIN_S - PRE
+        truth_dot.set_data([measured_bin[0]], [measured_bin[1]])
+        pred_dot.set_data([predicted_bin[0]], [predicted_bin[1]])
+        error_line.set_data([measured_bin[0], predicted_bin[0]], [measured_bin[1], predicted_bin[1]])
+        error_zoom.set_data([measured_bin[0], predicted_bin[0]], [measured_bin[1], predicted_bin[1]])
+        seconds_from_go = index * BIN_S - PRE
         readout.set_text(
-            f'bin {index:02d}, t = {time:+.2f} s   |   '
-            f'y = ({y[0]:+.1f}, {y[1]:+.1f}) cm/s   |   '
-            f'yhat = ({yhat[0]:+.1f}, {yhat[1]:+.1f}) cm/s   |   '
-            f'|y| = {np.linalg.norm(y):.1f}, |yhat| = {np.linalg.norm(yhat):.1f}, '
-            f'error = {np.linalg.norm(y - yhat):.1f}'
+            f'bin {index:02d}, t = {seconds_from_go:+.2f} s   |   '
+            f'y = ({measured_bin[0]:+.1f}, {measured_bin[1]:+.1f}) cm/s   |   '
+            f'yhat = ({predicted_bin[0]:+.1f}, {predicted_bin[1]:+.1f}) cm/s   |   '
+            f'|y| = {np.linalg.norm(measured_bin):.1f}, |yhat| = {np.linalg.norm(predicted_bin):.1f}, '
+            f'error = {np.linalg.norm(measured_bin - predicted_bin):.1f}'
         )
         return (truth_arrow, pred_arrow, truth_zoom, pred_zoom, truth_trail, pred_trail,
                 truth_dot, pred_dot, error_line, error_zoom, readout)
 
     animation = FuncAnimation(fig, update, frames=len(frames), interval=120, blit=False)
     update(20)
-    fig.savefig('reports/fig1_linear_regression_validation.png', dpi=180, facecolor='white')
-    animation.save('reports/fig1_linear_regression_validation.gif', writer=PillowWriter(fps=8),
+    fig.savefig(ROOT / 'reports' / 'fig1_linear_regression_validation.png', dpi=180, facecolor='white')
+    animation.save(ROOT / 'reports' / 'fig1_linear_regression_validation.gif', writer=PillowWriter(fps=8),
                    dpi=110)
     plt.close(fig)
     print('wrote reports/fig1_linear_regression_validation.gif')
@@ -132,5 +125,5 @@ def animate():
 
 
 if __name__ == '__main__':
-    os.makedirs('reports', exist_ok=True)
-    animate()
+    (ROOT / 'reports').mkdir(exist_ok=True)
+    save_animation()
