@@ -1,24 +1,3 @@
-"""Shared helpers for the Task 4 notebooks.
-
-Data, splits and loaders, metrics, the training loop, decoder models, the
-calibration-draw sampler and the EEGNet baseline used by task 4.1-4.3.
-
-Sections
-  1  Imports and paths
-  2  Data, splits and loaders
-  3  Metrics
-  4  Training utilities
-  5  Evaluation utilities
-  6  Decoder re-exports and loaders
-  7  Calibration draws (task 4.1)
-  8  Bootstrap statistics
-  9  EEGNet baseline
-"""
-
-# ---------------------------------------------------------------------------
-# 1. Imports and paths
-# ---------------------------------------------------------------------------
-
 import copy
 import dataclasses
 import json
@@ -35,20 +14,19 @@ import torch.nn.functional as F
 
 from sklearn.metrics import r2_score
 
-TASK4_DIR = os.path.dirname(os.path.abspath(__file__))  # .../task4
-PROJECT_ROOT = os.path.dirname(TASK4_DIR)  # repository root
+TASK4_DIR = os.path.dirname(os.path.abspath(__file__))
+PROJECT_ROOT = os.path.dirname(TASK4_DIR)
 DATA_DIR = os.path.join(PROJECT_ROOT, "data")
-RESULTS_DIR = os.path.join(PROJECT_ROOT, "results")  # earlier baseline artifacts
-TASK4_RESULTS = os.path.join(PROJECT_ROOT, "task4_results")  # committed CSVs and draws
+RESULTS_DIR = os.path.join(PROJECT_ROOT, "results")
+TASK4_RESULTS = os.path.join(PROJECT_ROOT, "task4_results")
 CHECKPOINT_DIR = os.path.join(TASK4_DIR, "checkpoints")
 TRAINING_LOG_DIR = os.path.join(TASK4_DIR, "training_logs")
 DRAWS_PATH = os.path.join(TASK4_RESULTS, "draws.json")
-# New files made without all 70 sessions go here (git-ignored), so a run on the six
-# sessions in this repository never overwrites the committed results.
+# Git-ignored, so runs on fewer than all 70 sessions never overwrite committed results.
 PARTIAL_DIR = os.path.join(DATA_DIR, "task4_partial")
-BIN_S = 0.05  # 50 ms bins
+BIN_S = 0.05
 
-os.makedirs(TASK4_RESULTS, exist_ok=True)  # notebooks write their CSVs here
+os.makedirs(TASK4_RESULTS, exist_ok=True)
 
 if PROJECT_ROOT not in sys.path:
     sys.path.insert(0, PROJECT_ROOT)
@@ -56,21 +34,15 @@ if PROJECT_ROOT not in sys.path:
 import EECS182_NHP_data_loader as lab_loader
 import EECS182_NHP_features as lab_features
 
-# Where the recordings are, in the order Task 5 uses (task5/task5_config.py):
-#   1. TASK3_DATA_ROOT, if you set it: the full dataset, for example the Box folder
-#   2. data/exports/: a local copy of the full dataset in the older folder layout
-#   3. data/export_outputs/: the six sessions that are committed to this repository
-# A layout names the folders of the recordings, trial tables, kinematics and PARRM files,
-# and the folders the 10x recordings may be in (the first one that exists is used).
 RECORDING_LAYOUTS = (
-    dict(  # older local layout
+    dict(
         export="exports/export_h5_LFPs",
         trials="exports/export_trials",
         kinematics="kinematics_bins50ms/bins50ms",
         parrm="parrm/parrm_h5_LFPs",
         amp10=("semi_synthetic", "semisynthetic"),
     ),
-    dict(  # layout of this repository and of the Box folder
+    dict(
         export="export_outputs/h5_export_outputs",
         trials="export_outputs/trials",
         kinematics="kinematics_v3/bins50ms",
@@ -79,14 +51,10 @@ RECORDING_LAYOUTS = (
     ),
 )
 AMP10_SUBFOLDER = "parrm_amp10/h5_export_outputs"
-AMP10_VARIANT = "amp10"  # feature_variant label for rows scored on the 10x recording
+AMP10_VARIANT = "amp10"
 
 
 def find_recordings(root=None):
-    """(loader paths, 10x recording folder) of the first place that holds recordings.
-
-    `root` (default: TASK3_DATA_ROOT) may be the data folder or the folder above it.
-    """
     root = root or os.environ.get("TASK3_DATA_ROOT")
     if root:
         root = os.path.abspath(os.path.expanduser(str(root)))
@@ -105,7 +73,6 @@ def find_recordings(root=None):
     ]
     if root and not found:
         raise FileNotFoundError(f"No recordings under {root}")
-    # With no recordings at all, keep this repository's layout so the import still works.
     base, layout = found[0] if found else (DATA_DIR, RECORDING_LAYOUTS[-1])
     paths = lab_loader.Paths(
         root=base,
@@ -117,12 +84,13 @@ def find_recordings(root=None):
     amp10_folders = [
         folder(base, f"{name}/{AMP10_SUBFOLDER}") for name in layout["amp10"]
     ]
-    amp10_dir = next((p for p in amp10_folders if os.path.isdir(p)), amp10_folders[0])
+    amp10_dir = next(
+        (path for path in amp10_folders if os.path.isdir(path)), amp10_folders[0]
+    )
     return paths, amp10_dir
 
 
 def use_recordings(root=None, amp10_dir=None):
-    """Point every loader in this module at the recordings under `root`."""
     global LOADER_PATHS, SEMISYNTHETIC_EXPORT_DIR, PARRM_DIR
     LOADER_PATHS, SEMISYNTHETIC_EXPORT_DIR = find_recordings(root)
     if amp10_dir:
@@ -130,47 +98,37 @@ def use_recordings(root=None, amp10_dir=None):
     PARRM_DIR = LOADER_PATHS.parrm_dir
 
 
-use_recordings()  # sets LOADER_PATHS, SEMISYNTHETIC_EXPORT_DIR and PARRM_DIR
+use_recordings()
 
 MANIFEST_PATH = os.path.join(PROJECT_ROOT, "EECS182_data_manifest.csv")
 SPLITS_PATH = os.path.join(PROJECT_ROOT, "splits.json")
 MANIFEST_TABLE = lab_loader.load_manifest(LOADER_PATHS, MANIFEST_PATH)
-SESSION_TABLE = MANIFEST_TABLE.set_index(
-    "session"
-)  # metadata, sessions stored row-wise
-SPLITS = lab_loader.load_splits(
-    LOADER_PATHS, SPLITS_PATH
-)  # fixed train/val/test and calibration splits
+SESSION_TABLE = MANIFEST_TABLE.set_index("session")
+SPLITS = lab_loader.load_splits(LOADER_PATHS, SPLITS_PATH)
 
 LAG_COUNT = 9
 
-# ---------------------------------------------------------------------------
-# 2. Data, splits and loaders
-# ---------------------------------------------------------------------------
-
 
 def load_json(path):
-    """Read one JSON file into Python objects."""
     with open(path) as file:
         contents = json.load(file)
     return contents
 
 
 def trials_in_split_part(session, part):
-    session_table = lab_loader.load_session(
+    recording = lab_loader.load_session(
         session, LOADER_PATHS, with_lfp=False, manifest=MANIFEST_TABLE
     )
-    part_trials = lab_loader.split_trials(SPLITS, session_table, part)
+    part_trials = lab_loader.split_trials(SPLITS, recording, part)
     return part_trials
 
 
-TARGET_VELOCITY_COLS = ("Index_vx_cm", "Index_vy_cm")  # target velocities
-NORMALIZATION_PAD_S = 1.0  # extra seconds on each side of a trial
-MAD_TO_STD = 1.4826  # MAD to standard deviation
+TARGET_VELOCITY_COLS = ("Index_vx_cm", "Index_vy_cm")
+NORMALIZATION_PAD_S = 1.0
+MAD_TO_STD = 1.4826
 
 
 def select_trial_rows(session_table, trials):
-    """Trial rows for `trials`, or every included trial when `trials` is None."""
     if trials is None:
         included_rows = session_table.included
         return included_rows
@@ -182,7 +140,6 @@ def select_trial_rows(session_table, trials):
 
 
 def keep_bins_inside_trials(trial_rows, bin_ids):
-    """Mask the 50 ms bins that sit wholly inside the trial rows' time span."""
     first_time = float(trial_rows.t_go.min() - NORMALIZATION_PAD_S)
     last_time = float(trial_rows.t_reward.max() + NORMALIZATION_PAD_S)
     bin_start = bin_ids * BIN_S
@@ -192,14 +149,13 @@ def keep_bins_inside_trials(trial_rows, bin_ids):
 
 
 def normalize_features(session, variant, normalization_trials):
-    """z-score every feature by the median and MAD over the normalization trials."""
     feature_buffer = lab_features.load_features(
         session, LOADER_PATHS, variant=variant, normalize=False
     )
-    session_table = lab_loader.load_session(
+    recording = lab_loader.load_session(
         session, LOADER_PATHS, with_lfp=False, manifest=MANIFEST_TABLE
     )
-    normalization_rows = select_trial_rows(session_table, normalization_trials)
+    normalization_rows = select_trial_rows(recording, normalization_trials)
     normalization_mask = keep_bins_inside_trials(
         normalization_rows, feature_buffer["bin_id"]
     )
@@ -215,19 +171,11 @@ def normalize_features(session, variant, normalization_trials):
 
 
 def load_trial_dataset(session, trials, variant, normalization_trials, lag_count):
-    """Per-trial bin tensors, one row per 50 ms bin inside each trial.
-
-    features   (n_trials, n_bins_per_trial, n_channels * n_feature_types * (lag_count + 1))
-    targets    (n_trials, n_bins_per_trial, 2)  Index fingertip vx, vy per bin
-    valid_bins (n_trials, n_bins_per_trial)     bins with both features and kinematics
-    bin_ids    (n_trials, n_bins_per_trial)     index on the global 50 ms grid
-    trials     (n_trials,)
-    """
     normalized_features = normalize_features(session, variant, normalization_trials)
-    session_table = lab_loader.load_session(
+    recording = lab_loader.load_session(
         session, LOADER_PATHS, with_lfp=False, manifest=MANIFEST_TABLE
     )
-    trial_rows = select_trial_rows(session_table, trials)
+    trial_rows = select_trial_rows(recording, trials)
     kinematics = lab_loader.load_kinematics(session, LOADER_PATHS)
     (
         trial_bin_features,
@@ -268,11 +216,6 @@ def load_split_dataset(session, part, variant, lag_count):
 
 
 def same_day_control_session(stimulation_on_session):
-    """The same-day no-stimulation recording paired with a stimulated session.
-
-    `splits.json` stores this as `off_reference`; the name here says what the session is
-    used for. Nine stimulated sessions have no same-day control and raise.
-    """
     control_session = SPLITS["off_reference"][stimulation_on_session]
     if control_session is None:
         raise ValueError(
@@ -282,12 +225,11 @@ def same_day_control_session(stimulation_on_session):
 
 
 def load_same_day_control_dataset(stimulation_on_session, variant, lag_count):
-    """Trials from the same-day no-stimulation recording, as a trial dataset."""
     control_session = same_day_control_session(stimulation_on_session)
-    control_session_table = lab_loader.load_session(
+    control_recording = lab_loader.load_session(
         control_session, LOADER_PATHS, with_lfp=False, manifest=MANIFEST_TABLE
     )
-    control_trials = control_session_table.included.trial.astype(int).tolist()
+    control_trials = control_recording.included.trial.astype(int).tolist()
     control_dataset = load_trial_dataset(
         control_session, control_trials, variant, control_trials, lag_count
     )
@@ -295,10 +237,6 @@ def load_same_day_control_dataset(stimulation_on_session, variant, lag_count):
 
 
 def valid_bin_rows(dataset):
-    """Flatten a trial dataset to one row per valid 50 ms bin.
-
-    Returns bin features (n_valid_bins, n_features) and bin velocity (n_valid_bins, 2).
-    """
     valid_bin_mask = dataset["valid_bins"]
     bin_features = dataset["features"][valid_bin_mask]
     bin_velocity = dataset["targets"][valid_bin_mask]
@@ -306,35 +244,29 @@ def valid_bin_rows(dataset):
 
 
 def semisynthetic_paths(export_dir=None):
-    """Loader paths that read LFP from the 10x semi-synthetic export folder.
-
-    Trials and kinematics are unchanged by the amplification, so only export_dir moves.
-    """
     return dataclasses.replace(
         LOADER_PATHS, export_dir=export_dir or SEMISYNTHETIC_EXPORT_DIR
     )
 
 
 def parrm_paths(parrm_dir=None):
-    """Loader paths that can read the PARRM-cleaned LFP via source='parrm'."""
     return dataclasses.replace(LOADER_PATHS, parrm_dir=parrm_dir or PARRM_DIR)
 
 
 def load_lfp_dataset(session, trials, paths=None, source="export"):
-    """Per-trial LFP tensors: (n_trials, n_channels, n_bins * samples_per_bin)."""
-    session_table = lab_loader.load_session(
+    recording = lab_loader.load_session(
         session,
         paths or LOADER_PATHS,
         with_lfp=True,
         manifest=MANIFEST_TABLE,
         source=source,
     )
-    lab_loader.normalize(session_table)
-    included_trials = session_table.trials[session_table.trials.include == 1]
-    session_table.trials = included_trials
+    lab_loader.normalize(recording)
+    included_trials = recording.trials[recording.trials.include == 1]
+    recording.trials = included_trials
     kinematics = lab_loader.load_kinematics(session, LOADER_PATHS)
     examples = lab_loader.trial_examples(
-        session_table,
+        recording,
         kinematics,
         align="t_go",
         pre=0.5,
@@ -366,12 +298,11 @@ def load_lfp_split(session, part, paths=None, source="export"):
     return lfp_dataset
 
 
-STIMULATION_ON = 1  # manifest 'stim' flag for recordings with stimulation on
-STIMULATION_OFF = 0  # recordings with no stimulation at all
+STIMULATION_ON = 1
+STIMULATION_OFF = 0
 
 
 def sessions_in_split(part, stimulation_flag):
-    """Sessions in `part` whose manifest `stim` flag equals `stimulation_flag`."""
     split_sessions = SPLITS["sessions"][part]
     selected_sessions = []
     for session in split_sessions:
@@ -382,11 +313,6 @@ def sessions_in_split(part, stimulation_flag):
 
 
 def present_sessions(sessions):
-    """The sessions among `sessions` whose recording, trial table and kinematics are here.
-
-    This repository holds six of the 70 sessions, so a check on its data scores the ones
-    it finds. A session with only some of its files is an error, not a skip.
-    """
     present = []
     for session in sessions:
         files = [
@@ -403,15 +329,10 @@ def present_sessions(sessions):
 
 
 STIMULATION_OFF_TRAINING_SESSIONS = sessions_in_split("train", STIMULATION_OFF)
-CALIBRATION_SIZES = (2, 5, 10, 20)  # calibration trial counts
-
-# ---------------------------------------------------------------------------
-# 3. Metrics
-# ---------------------------------------------------------------------------
+CALIBRATION_SIZES = (2, 5, 10, 20)
 
 
 def r2_per_target(bin_velocity, predicted_velocity, valid_bin_mask=None):
-    """R² for each velocity component over the selected 50 ms bins."""
     bin_velocity = np.asarray(bin_velocity, np.float64)
     predicted_velocity = np.asarray(predicted_velocity, np.float64)
     if valid_bin_mask is not None:
@@ -431,21 +352,16 @@ def r2_per_target(bin_velocity, predicted_velocity, valid_bin_mask=None):
 
 
 def mean_r2(bin_velocity, predicted_velocity, valid_bin_mask=None):
-    """Average R² over the velocity components."""
     per_target_r2 = r2_per_target(bin_velocity, predicted_velocity, valid_bin_mask)
     mean_score = float(np.nanmean(per_target_r2))
     return mean_score
 
 
-# ---------------------------------------------------------------------------
-# 4. Training utilities
-# ---------------------------------------------------------------------------
-
-ADAM_LR = 1e-3  # Adam learning rate for biases and normalisation parameters
-MUON_LR = 0.02  # Muon learning rate for the weight matrices
+ADAM_LR = 1e-3
+MUON_LR = 0.02
 MUON_MOMENTUM = 0.95
 MUON_NS_STEPS = 5
-LR_FLOOR = 0.01  # cosine decay ends at this fraction of the initial rate
+LR_FLOOR = 0.01
 TRIAL_BATCH_SIZE = 16
 
 
@@ -463,7 +379,6 @@ def select_device():
 
 
 def masked_mse(predicted_velocity, bin_velocity, valid_bin_mask):
-    """MSE over the bins whose kinematics exist; NaN bins never enter the loss."""
     if not valid_bin_mask.any():
         return predicted_velocity.sum() * 0.0
     return F.mse_loss(predicted_velocity[valid_bin_mask], bin_velocity[valid_bin_mask])
@@ -482,7 +397,6 @@ def to_tensors(numpy_arrays):
 
 
 def predict(model, bin_features):
-    """Run a model over bin rows (n_bins, n_features) or trials (n_trials, ...)."""
     device = select_device()
     model = model.to(device).eval()
     inputs = torch.as_tensor(np.asarray(bin_features), dtype=torch.float32).to(device)
@@ -560,7 +474,6 @@ def set_learning_rates(optimizers, base_rates, factor):
 def train_epoch(
     model, dataset_tensors, loss_fn, optimizers, sample_order, batch_size, device
 ):
-    """One pass in which `sample_order` indexes the rows of every dataset tensor."""
     model.train()
     loss_sum = 0.0
     for start in range(0, len(sample_order), batch_size):
@@ -579,22 +492,16 @@ def train_epoch(
 
 
 def predict_trial_bins(model, trial_dataset):
-    """Predict (n_trials, n_bins, 2) from a per-trial dataset."""
     trial_features = trial_dataset["features"]
     predicted_velocity = predict(model, trial_features)
     return predicted_velocity
 
 
-# ---------------------------------------------------------------------------
 RAW_VARIANT = "export_none"
 PARRM_VARIANT = "parrm_none"
 
-# The `r2_off_*` result columns keep their short spelling because they are part of the
-# committed CSV/parquet schema. There, `off` means the same-day no-stimulation control.
-
 
 def concat_trial_datasets(per_session_datasets):
-    """Concatenate per-session trial datasets along the trial axis."""
     feature_blocks = [dataset["features"] for dataset in per_session_datasets]
     velocity_blocks = [dataset["targets"] for dataset in per_session_datasets]
     valid_blocks = [dataset["valid_bins"] for dataset in per_session_datasets]
@@ -607,10 +514,6 @@ def concat_trial_datasets(per_session_datasets):
 
 
 def stack_session_bin_rows(sessions, part, variant, lag_count):
-    """Stack every valid bin row from several sessions.
-
-    Returns bin features (n_bins_total, n_features) and velocity (n_bins_total, 2).
-    """
     per_session_bin_rows = []
     for session in sessions:
         session_dataset = load_split_dataset(session, part, variant, lag_count)
@@ -674,7 +577,6 @@ def score_window_decoder(
     k=0,
     draw=0,
 ):
-    """Score a decoder that consumes one row per 50 ms bin."""
     query_bin_features, query_bin_velocity = query_bin_rows
     control_bin_features, control_bin_velocity = control_bin_rows
     predicted_query_velocity = decoder.predict(query_bin_features)
@@ -702,7 +604,6 @@ def save_training_log(summary, method, seed, training_log_dir):
 
 
 def concat_stimulation_off_sessions(load_part, part, excluded_session=None):
-    """Concatenate the no-stimulation sessions in `part`, skipping one if asked."""
     per_session_datasets = []
     for session in STIMULATION_OFF_TRAINING_SESSIONS:
         if session == excluded_session:
@@ -716,7 +617,6 @@ def concat_stimulation_off_sessions(load_part, part, excluded_session=None):
 def score_trial_model(
     model, session, method, feature_label, seed, query_trials, control_trials
 ):
-    """Score a model that maps a whole trial (bins or channels x samples) to bins."""
     query_valid_bins = query_trials["valid_bins"]
     control_valid_bins = control_trials["valid_bins"]
     predicted_query_velocity = predict_trial_bins(model, query_trials)[query_valid_bins]
@@ -738,15 +638,8 @@ def score_trial_model(
     return row
 
 
-# ---------------------------------------------------------------------------
-# 6. Decoder re-exports and loaders
-# ---------------------------------------------------------------------------
-
-# The decoder definitions live in the notebooks that own them:
-#   task4_2_eegnet.ipynb      MLPRegressor, GRURegressor, CausalEEGNet
-#   task4_3_parrm_ridge.ipynb RidgeRegressor, KNNRegressor and the tuning grids
-# Those marked cells are executed here so `from utils import CausalEEGNet` keeps working
-# for the Kaggle runners and the figure scripts, from a single definition.
+# The decoder classes live in these notebooks' "MODELS:" cells; they are exec'd here so
+# `from utils import CausalEEGNet` works for the Kaggle runners and figure scripts.
 NOTEBOOK_MODEL_NOTEBOOKS = ("task4_2_eegnet.ipynb", "task4_3_parrm_ridge.ipynb")
 NOTEBOOK_MODEL_CELL_MARKER = "MODELS:"
 
@@ -765,7 +658,6 @@ NOTEBOOK_MODEL_NAMES = (
 
 
 def _notebook_model_cells():
-    """Source of every code cell marked ``MODELS:`` in the two model notebooks."""
     sources = []
     for notebook_name in NOTEBOOK_MODEL_NOTEBOOKS:
         with open(os.path.join(TASK4_DIR, notebook_name)) as notebook_file:
@@ -778,8 +670,6 @@ def _notebook_model_cells():
 
 
 def _export_notebook_models(names=NOTEBOOK_MODEL_NAMES):
-    # The namespace carries whatever the MODELS cells expect from the outside world: torch,
-    # np, and braindecode's EEGNet, which CausalEEGNet wraps.
     from braindecode.models import EEGNet
 
     namespace = dict(
@@ -801,8 +691,6 @@ globals().update(_export_notebook_models())
 
 
 def load_gru_datasets(variant, sessions):
-    """GRU trial datasets at no lag history: (n_trials, 40 bins, 280 features)."""
-
     def load_part(session, part):
         split_dataset = load_split_dataset(session, part, variant, 0)
         return split_dataset
@@ -829,16 +717,11 @@ def evaluate_gru(model, seed, test_trials, feature_label):
 
 
 def load_eegnet_checkpoint(name, checkpoint_dir=None):
-    """Load a saved CausalEEGNet state dict, e.g. 'task4_2_eegnet_seed0'."""
     path = os.path.join(checkpoint_dir or CHECKPOINT_DIR, f"{name}.pt")
     model = CausalEEGNet()
     model.load_state_dict(torch.load(path, map_location="cpu", weights_only=True))
     return model.eval()
 
-
-# ---------------------------------------------------------------------------
-# 7. Calibration draws (task 4.1)
-# ---------------------------------------------------------------------------
 
 DRAW_SEED = 20261106
 DRAWS_PER_SIZE = 10
@@ -847,26 +730,20 @@ QUERY_DEFINITION = "fixed"
 
 
 def included_on_trials(session):
-    """Trial numbers of every included trial in a recording."""
-    session_table = lab_loader.load_session(
+    recording = lab_loader.load_session(
         session, LOADER_PATHS, with_lfp=False, manifest=MANIFEST_TABLE
     )
-    included_rows = session_table.included
+    included_rows = recording.included
     trial_numbers = included_rows.trial.astype(int).tolist()
     return sorted(trial_numbers)
 
 
 def calibration_pool_and_query(session):
-    """The declared calibration pool and query for one session, from splits.json."""
     entry = SPLITS["calibration"][session]
     return sorted(int(t) for t in entry["pool"]), sorted(int(t) for t in entry["query"])
 
 
 def distinct_subsets(pool, k, n_draws, rng):
-    """Up to n_draws distinct k-subsets of pool, redrawn until no subset repeats.
-
-    C(len(pool), k) caps how many exist, so k equal to the pool size gives one.
-    """
     target = min(n_draws, math.comb(len(pool), k))
     seen, subsets, attempts = set(), [], 0
     while len(subsets) < target and attempts < 1000 * target:
@@ -885,11 +762,9 @@ def sample_draws_for_session(
     seed=DRAW_SEED,
     query_definition=QUERY_DEFINITION,
 ):
-    """The k-trial calibration draws for one stimulation-on session."""
     trials = included_on_trials(session)
-    rng = random.Random(
-        f"{seed}:{session}"
-    )  # str seeds hash with sha512, so runs repeat
+    # str seeds hash with sha512, so runs repeat across processes.
+    rng = random.Random(f"{seed}:{session}")
 
     if query_definition == "fixed":
         pool, query = calibration_pool_and_query(session)
@@ -909,13 +784,12 @@ def sample_draws_for_session(
     if query_definition != "remaining":
         raise ValueError(f"unknown query_definition {query_definition!r}")
 
-    orders = []  # one shuffled trial order per draw index
+    orders = []
     for _ in range(n_draws):
         shuffled_trials = list(trials)
         rng.shuffle(shuffled_trials)
         orders.append(shuffled_trials)
 
-    # A draw is the first k entries of an order; its query is everything left over.
     draws_by_k = {
         str(k): [
             dict(
@@ -945,15 +819,11 @@ def build_draws(
         by_session[session] = dict(
             condition=str(SESSION_TABLE.loc[session, "condition"]),
             am_freq_hz=float(SESSION_TABLE.loc[session, "am_freq_hz"]),
-            off_reference=SPLITS["off_reference"].get(
-                session
-            ),  # same-day no-stimulation session
-            on_trials=included_on_trials(session),  # every ON trial of the session
-            pool=sampled["pool"],  # calibration pool, or None when 'remaining'
-            query=sampled["query"],  # fixed query trials, or None when 'remaining'
-            subsets=sampled[
-                "subsets"
-            ],  # str(k) -> entries of {'draw': [...], 'query': [...]}
+            off_reference=SPLITS["off_reference"].get(session),
+            on_trials=included_on_trials(session),
+            pool=sampled["pool"],
+            query=sampled["query"],
+            subsets=sampled["subsets"],
         )
 
     payload = dict(
@@ -966,7 +836,7 @@ def build_draws(
         seed=seed,
         sessions=by_session,
     )
-    payload["checks"] = verify_draws(payload)  # refuse to hand back an invalid payload
+    payload["checks"] = verify_draws(payload)
     return payload
 
 
@@ -1008,7 +878,7 @@ def verify_draws(payload):
                 if not fixed and calibration | scored != all_on:
                     failures.append(f"{label} misses ON trials")
 
-            distinct = len({frozenset(d["draw"]) for d in draws})
+            distinct = len({frozenset(record["draw"]) for record in draws})
             if distinct < payload["n_draws"]:
                 notes.append(
                     f"{session}: k={k} has {distinct} distinct draws among "
@@ -1025,7 +895,6 @@ def save_draws(payload, out=DRAWS_PATH):
 
 
 def iter_draws(draws, session):
-    """Yield (calibration_size, draw_index, draw_record) for one session."""
     for calibration_size in draws["ks"]:
         subsets = draws["sessions"][session]["subsets"][str(calibration_size)]
         for draw_index, draw_record in enumerate(subsets):
@@ -1033,7 +902,6 @@ def iter_draws(draws, session):
 
 
 def drawn_trial_windows(session, draw_record, variant, lag_count):
-    """Calibration bin rows: (n_valid_bins, n_features) and (n_valid_bins, 2)."""
     calibration_trials = draw_record["draw"]
     trial_dataset = load_trial_dataset(
         session, calibration_trials, variant, calibration_trials, lag_count
@@ -1043,7 +911,6 @@ def drawn_trial_windows(session, draw_record, variant, lag_count):
 
 
 def query_trial_windows(session, draw_record, variant, lag_count):
-    """Query bin rows: (n_valid_bins, n_features) and (n_valid_bins, 2)."""
     query_trials = draw_record["query"]
     calibration_trials = draw_record["draw"]
     trial_dataset = load_trial_dataset(
@@ -1053,13 +920,7 @@ def query_trial_windows(session, draw_record, variant, lag_count):
     return bin_rows
 
 
-# ---------------------------------------------------------------------------
-# 8. Bootstrap statistics
-# ---------------------------------------------------------------------------
-
-
 def bootstrap_sample_means(values, resample_count):
-    """Row means of `resample_count` bootstrap resamples of `values`."""
     values = np.asarray(values, float)
     generator = np.random.default_rng(0)
     resampled = generator.choice(
@@ -1079,11 +940,6 @@ def bootstrap_confidence_interval(values, resample_count=2000):
 
 
 def two_level_bootstrap_confidence_interval(groups, resample_count=2000, seed=0):
-    """95% CI for a mean over sessions, resampling sessions and the draws inside each.
-
-    `groups` holds one array of per-draw scores per session, so the interval covers both
-    which sessions were tested and which calibration sets were drawn inside them.
-    """
     arrays = [np.asarray(group, float) for group in groups]
     arrays = [array[np.isfinite(array)] for array in arrays]
     arrays = [array for array in arrays if array.size]
@@ -1092,21 +948,19 @@ def two_level_bootstrap_confidence_interval(groups, resample_count=2000, seed=0)
     rng = np.random.default_rng(seed)
     resampled = np.empty(resample_count)
     for index in range(resample_count):
-        sessions = rng.integers(0, len(arrays), len(arrays))
+        session_indices = rng.integers(0, len(arrays), len(arrays))
         resampled[index] = np.mean(
             [
-                arrays[session][
-                    rng.integers(0, arrays[session].size, arrays[session].size)
+                arrays[session_index][
+                    rng.integers(
+                        0, arrays[session_index].size, arrays[session_index].size
+                    )
                 ].mean()
-                for session in sessions
+                for session_index in session_indices
             ]
         )
     return float(np.percentile(resampled, 2.5)), float(np.percentile(resampled, 97.5))
 
-
-# ---------------------------------------------------------------------------
-# 9. EEGNet baseline
-# ---------------------------------------------------------------------------
 
 SAMPLE_RATE_HZ = 1000
 MAX_TRAINING_EPOCHS = 200
@@ -1115,10 +969,10 @@ EARLY_STOP_DELTA = 1e-4
 STIMULATION_FREQ_HZ = (3.0, 20.0)
 STIMULATION_FREQ_MAG = (0.5, 3.0)
 EEGNET_METHOD = "eegnet"
-# The stored label stays "eegnet_synthetic_frequencies" so existing result files still resolve.
+# Name kept so existing result files still resolve.
 EEGNET_FREQ_AUGMENTATION = "eegnet_synthetic_frequencies"
 EEGNET_ENSEMBLE_METHOD = "eegnet_ensemble"
-ENSEMBLE_SEED = -1  # seed column value for a score averaged over every seed
+ENSEMBLE_SEED = -1
 EEGNET_DEFAULT_SETTINGS = dict(
     temporal_filters_n=8,
     depth_multiplier=2,
@@ -1129,20 +983,17 @@ EEGNET_DEFAULT_SETTINGS = dict(
 
 
 def same_day_control_lfp_dataset(stimulation_on_session):
-    """LFP trials from the same-day no-stimulation recording of an ON session."""
     control_session = same_day_control_session(stimulation_on_session)
     control_dataset = load_lfp_dataset(control_session, None)
     return control_dataset
 
 
 def stimulation_off_train_dataset():
-    """LFP trials from the no-stimulation recordings in the train split."""
     training_trials = concat_stimulation_off_sessions(load_lfp_split, "train")
     return training_trials
 
 
 def stimulation_off_validation_dataset():
-    """LFP trials from the no-stimulation recordings in the validation split."""
     validation_sessions = sessions_in_split("val", STIMULATION_OFF)
     per_session_datasets = []
     for session in validation_sessions:
@@ -1153,7 +1004,6 @@ def stimulation_off_validation_dataset():
 
 
 def stimulation_on_test_pairs():
-    """session -> (query trial dataset, same-day no-stimulation control dataset)."""
     test_sessions = sessions_in_split("test", STIMULATION_ON)
     test_trials_by_session = {}
     for session in test_sessions:
@@ -1164,11 +1014,6 @@ def stimulation_on_test_pairs():
 
 
 def amp10_test_datasets(sessions=None):
-    """Query trials read from the 10x semi-synthetic recording.
-
-    Only the ON recording is amplified, so the same-day control and the targets are the
-    same arrays stimulation_on_test_pairs() uses.
-    """
     if not os.path.isdir(SEMISYNTHETIC_EXPORT_DIR):
         raise FileNotFoundError(
             f"No semi-synthetic exports at {SEMISYNTHETIC_EXPORT_DIR}; run\n"
@@ -1186,11 +1031,6 @@ def amp10_test_datasets(sessions=None):
 
 
 def parrm_test_datasets(sessions=None, parrm_dir=None):
-    """Query trials read from the PARRM-cleaned ON recording.
-
-    The cleaned file only exists for stimulation-ON sessions, so the same-day control
-    stays on the recorded export.
-    """
     selected_sessions = sessions or sessions_in_split("test", STIMULATION_ON)
     if parrm_dir:
         loader_paths = parrm_paths(parrm_dir)
@@ -1220,13 +1060,6 @@ ARM_VARIANTS = {
 
 
 def amp10_arms(sessions=None, arms=None):
-    """Score-ready datasets for each input arm, keyed by arm name.
-
-    'parrm_recorded' is PARRM re-estimated on the amplified signal: the estimate scales
-    with the artifact, so subtracting it returns the recorded cleaned LFP.
-    'parrm_amp10_reuse' subtracts one copy of the 1x template from the 10x signal, leaving
-    eight copies.
-    """
     selected_arms = arms or list(ARM_VARIANTS)
     datasets_by_arm = {}
     if "recorded" in selected_arms:
@@ -1255,9 +1088,6 @@ def train_with_early_stopping(
     max_epochs=MAX_TRAINING_EPOCHS,
     patience=EARLY_STOP_PATIENCE,
 ):
-    """Train on trial tensors, stop on validation R², restore the best epoch."""
-    
-    # setup:
     device = select_device()
     torch.manual_seed(seed)
     rng = np.random.default_rng(seed)
@@ -1266,7 +1096,6 @@ def train_with_early_stopping(
     dataset_keys = ("features", "targets", "valid_bins")
     train_tensors = to_tensors([train_trials[key] for key in dataset_keys])
 
-    # Validation is scored in numpy, once per epoch and outside autograd.
     validation_tensors = to_tensors(
         [validation_trials[key] for key in dataset_keys]
     )
@@ -1276,37 +1105,45 @@ def train_with_early_stopping(
         validation_valid_bins,
     ) = [tensor.numpy() for tensor in validation_tensors]
 
-    optimizers = [Muon([p for p in model.parameters() if p.ndim >= 2])]
-    vectors = [p for p in model.parameters() if p.ndim < 2]
-    if vectors:
-        optimizers.append(torch.optim.Adam(vectors, lr=ADAM_LR))
+    optimizers = [
+        Muon([parameter for parameter in model.parameters() if parameter.ndim >= 2])
+    ]
+    vector_parameters = [
+        parameter for parameter in model.parameters() if parameter.ndim < 2
+    ]
+    if vector_parameters:
+        optimizers.append(torch.optim.Adam(vector_parameters, lr=ADAM_LR))
 
-    init_lrs = [[g["lr"] for g in opt.param_groups] for opt in optimizers]
+    initial_rates = [
+        [group["lr"] for group in optimizer.param_groups] for optimizer in optimizers
+    ]
 
     best_r2, best_epoch = -np.inf, 0
     best_weights = copy.deepcopy(model.state_dict())
     history = []
 
     for epoch in range(1, max_epochs + 1):
-        loss = train_epoch(
+        train_loss = train_epoch(
             model, train_tensors, masked_mse, optimizers,
             rng.permutation(len(train_tensors[0])), TRIAL_BATCH_SIZE, device,
         )
-        val_r2 = mean_r2(
+        validation_r2 = mean_r2(
             validation_bin_velocity,
             predict(model, validation_bin_features),
             validation_valid_bins,
         )
-        history.append({"epoch": epoch, "train_loss": loss, "val_r2": val_r2})
+        history.append(
+            {"epoch": epoch, "train_loss": train_loss, "val_r2": validation_r2}
+        )
 
-        if val_r2 > best_r2 + EARLY_STOP_DELTA:
-            best_r2, best_epoch = val_r2, epoch
+        if validation_r2 > best_r2 + EARLY_STOP_DELTA:
+            best_r2, best_epoch = validation_r2, epoch
             best_weights = copy.deepcopy(model.state_dict())
         elif epoch - best_epoch >= patience:
             break
 
         set_learning_rates(
-            optimizers, init_lrs, cosine_lr_multiplier(epoch, max_epochs)
+            optimizers, initial_rates, cosine_lr_multiplier(epoch, max_epochs)
         )
 
     model.load_state_dict(best_weights)
@@ -1350,11 +1187,6 @@ def add_synthetic_frequencies(
     strength_range=STIMULATION_FREQ_MAG,
     frequencies=STIMULATION_FREQ_HZ,
 ):
-    """Add one sine per trial to the LFP tensor.
-
-    dataset["features"] is (n_trials, n_channels, n_samples); every channel of a trial
-    gets the same frequency and phase, scaled by a per-channel gain.
-    """
     generator = np.random.default_rng(seed)
     trial_channels_by_samples = dataset["features"].copy()
     n_trials, n_channels, n_samples = trial_channels_by_samples.shape
@@ -1383,7 +1215,6 @@ def score_ensemble(
     control_trials,
     seed=ENSEMBLE_SEED,
 ):
-    """Average the per-bin velocity predicted by every model in the ensemble."""
     query_valid_bins = query_trials["valid_bins"]
     control_valid_bins = control_trials["valid_bins"]
     query_predictions = [predict(model, query_trials["features"]) for model in models]
