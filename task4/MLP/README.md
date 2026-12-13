@@ -8,8 +8,11 @@ training objective retains the speed and direction heads. There are
 
 ## Public sample verification
 
-Use the sample inputs under data/ with TASK3_DATA_ROOT unset. The sample
-uses the 315-input, 19-lag MLP with 76,932 parameters. Set MLP_CHECKPOINT_DIR
+Run in a sample-only checkout or set TASK3_DATA_ROOT to a separate
+sample-only data root. With TASK3_DATA_ROOT unset, the loader uses the
+full layout under data/exports/ when present and falls back to the sample
+under data/export_outputs/. The sample uses the 315-input, 19-lag MLP
+with 76,932 parameters. Set MLP_CHECKPOINT_DIR
 to the trusted archive directory containing off, on_1x, and on_10x
 subdirectories, each with checkpoint.pt. For same-day OFF comparison with
 all three models, use the matching archived sessions.csv with --archive.
