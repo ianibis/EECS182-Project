@@ -6,19 +6,41 @@ a 64-unit hidden layer and a two-axis velocity-residual readout. The
 training objective retains the speed and direction heads. There are
 76,932 parameters per checkpoint.
 
+## Public sample verification
+
+Use the sample inputs under data/ with TASK3_DATA_ROOT unset. The sample
+uses the 315-input, 19-lag MLP with 76,932 parameters. Set MLP_CHECKPOINT_DIR
+to the trusted archive directory containing off, on_1x, and on_10x
+subdirectories, each with checkpoint.pt. For same-day OFF comparison with
+all three models, use the matching archived sessions.csv with --archive.
+
+    git lfs pull --include="data/parrm_outputs/parrm_h5/Butters-250520-101021.h5,data/parrm_outputs/parrm_h5/Butters-250530-103648.h5" --exclude=""
+    work=$(mktemp -d)
+    python -B task4/MLP/task4_mlp_train.py --sample --epochs 2 --device cpu --output "$work/train"
+    python -B task4/MLP/task4_mlp_evaluate.py --sample --split val --checkpoint-dir "$MLP_CHECKPOINT_DIR" --output "$work/val"
+    python -B task4/MLP/task4_mlp_evaluate.py --sample --split test --checkpoint-dir "$MLP_CHECKPOINT_DIR" --output "$work/test"
+    python -B task4/MLP/task4_mlp_evaluate_off.py --sample --split test --checkpoint "$MLP_CHECKPOINT_DIR/off/checkpoint.pt" --output "$work/off-test"
+
+Sample training and validation use one OFF recording each. The public
+sample has no ON training or validation recordings. Test inference uses the
+original checkpoint weights, with 20 same-day OFF calibration trials and
+30 disjoint query trials. The matched ON-context experiment uses a separate
+protocol. Sample scores, training checkpoints and generated PARRM
+high-band caches go into fresh directories outside the checkout.
+
 ## Run from the repository root
 
 ```sh
 python -m pip install -r requirements.txt
 export TASK3_DATA_ROOT="/path/to/Box/project"
 
-python -B task4/task4_mlp_train.py --run all --device cpu
-python -B task4/task4_mlp_evaluate.py --split val
-python -B task4/task4_mlp_evaluate.py --split test
-python -B task4/task4_mlp_evaluate.py --split val --ablation
-python -B task4/task4_mlp_evaluate.py --split test --ablation
-python -B task4/task4_mlp_evaluate_off.py --split val
-python -B task4/task4_mlp_evaluate_off.py --split test
+python -B task4/MLP/task4_mlp_train.py --run all --device cpu
+python -B task4/MLP/task4_mlp_evaluate.py --split val
+python -B task4/MLP/task4_mlp_evaluate.py --split test
+python -B task4/MLP/task4_mlp_evaluate.py --split val --ablation
+python -B task4/MLP/task4_mlp_evaluate.py --split test --ablation
+python -B task4/MLP/task4_mlp_evaluate_off.py --split val
+python -B task4/MLP/task4_mlp_evaluate_off.py --split test
 ```
 
 `task4_mlp_train.py` trains the OFF model and paired real 1× and semi-synthetic
@@ -42,11 +64,11 @@ The standard run reports full fine-tuning with OFF-fitted time correction.
 and without that correction. Inputs are the held-out OFF, recorded 1× ON,
 semi-synthetic 10× ON, and PARRM-cleaned original ON features. When cleaned
 high-band features are missing, run the GRU evaluator first to generate
-a local cache. See the [file map](../EECS182_file_map_261117.md).
+a local cache. See the [file map](../../EECS182_file_map_261117.md).
 
-Training CSVs and checkpoints go to `task4_results/mlp/{off,on_1x,on_10x}/`.
+Training CSVs and checkpoints go to `task4_results/MLP/{off,on_1x,on_10x}/`.
 Evaluation writes `sessions.csv` and `aggregate.csv` within validation and
 test subdirectories. Ablation and OFF-only results have separate
 subdirectories. The archived OFF-trained MLP scores 0.186438 on validation
 OFF queries and 0.206771 on test OFF queries. Compare new scores with the
-archived CSVs before replacing any published results.
+archived CSVs using matching study conditions.

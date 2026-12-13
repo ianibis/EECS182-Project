@@ -11,7 +11,7 @@ from EECS182_NHP_data_loader import Paths
 
 DATA_ROOT = Path(os.environ.get('TASK3_DATA_ROOT', REPO)).expanduser().resolve()
 GRU_RESULTS = REPO / 'task3_results' / 'gru'
-MLP_RESULTS = REPO / 'task4_results' / 'mlp'
+MLP_RESULTS = REPO / 'task4_results' / 'MLP'
 
 
 def feature_root(root):
@@ -63,6 +63,9 @@ def gru_artifact(group, name, root=DATA_ROOT):
 
 def mlp_checkpoint(run):
     local = MLP_RESULTS / run / 'checkpoint.pt'
-    if local.is_file():
-        return local
-    return DATA_ROOT / 'Task4' / 'results' / 'mlp' / run / 'checkpoint.pt'
+    legacy = MLP_RESULTS.with_name('mlp') / run / 'checkpoint.pt'
+    archived = DATA_ROOT / 'Task4' / 'results'
+    for path in (local, legacy, archived / 'MLP' / run / 'checkpoint.pt'):
+        if path.is_file():
+            return path
+    return archived / 'mlp' / run / 'checkpoint.pt'
