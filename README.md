@@ -85,6 +85,13 @@ The saved Task 4 EEGNet, LoRA and DoRA models are checked on the same sessions; 
 .venv/bin/python task4/task4_repo_data.py --check
 ```
 
+So are the saved Task 3 ridge decoder and its refits on k labeled trials; see
+[task3/task3_README.md](task3/task3_README.md):
+
+```bash
+.venv/bin/python task3/task3_repo_data.py --check
+```
+
 ## Layout
 
 Results live in one folder per task: `task3_results/`, `task4_results/`,

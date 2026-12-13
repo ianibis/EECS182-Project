@@ -51,5 +51,6 @@ task4_2_run/
 /data/task5_cache/
 /data/task5_partial/
 
-# Task 4: output made without the full dataset
+# Tasks 3 and 4: output made without the full dataset
+/data/task3_partial/
 /data/task4_partial/

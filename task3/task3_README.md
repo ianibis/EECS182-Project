@@ -15,6 +15,7 @@ separate test condition. Ridge, XGBoost and the stimulation-monitor control writ
 | `task3/task3_2_parrm.py` | Traditional pipeline (3.2): OFF ridge on recorded vs. PARRM-cleaned ON features (k = 0), then PARRM + ridge refit on k = 2, 5, 10, 20 labeled ON trials |
 | `task3/task3_3_stif.py` | Stimulation monitor-only control (3.3) |
 | `task3/task3_1_xgboost.py` | Optional tree-model comparison |
+| `task3/task3_repo_data.py` | Check of the saved ridge decoder and its refits on this repository's data |
 
 The ridge scripts select their own linear hyperparameters and do not use the GRU checkpoint. They use LMP + 7 band powers per channel and default to 19 lags (1 s of history, as in the GRU); earlier results used 9 lags (`--lags 9`). These are **not** the same experiment as the later 19-lag residual ridge result reported in the project notes.
 
@@ -25,6 +26,28 @@ and a 64-unit GRU. It predicts horizontal and vertical velocity residuals,
 with auxiliary speed and direction heads during training. A trial contains
 19 warm-up bins and 40 scored 50-ms bins. Each checkpoint has 37,316 parameters.
 The ensemble averages five seed predictions.
+
+## Check the saved ridge decoder on the repository's data
+
+The full dataset cannot be shared, so this repository holds six of the 70 sessions. One command scores the saved ridge decoder on the two test sessions with stimulation that are here, `Butters-250520-101021` (3 Hz) and `Butters-250530-103648` (20 Hz), and repeats the Task 3.2 refit on k labeled trials. It compares every R² with the value saved from the full experiment and ends with `PASS` or `FAIL`. Run it from the repository root:
+
+```sh
+python -m pip install -r requirements.txt
+python task3/task3_repo_data.py --check
+```
+
+It takes about 15 seconds, and all 88 scores match the saved ones to within 1 × 10⁻¹¹. Ridge has a closed form, so only rounding differs between computers. The comparison table goes to `data/task3_partial/`, which Git ignores, so the committed results are never overwritten.
+
+| What is scored on each session | Saved scores |
+| --- | --- |
+| The decoder as trained, on the same-day session without stimulation and on the recorded, PARRM-cleaned and 10x ON features | `task3_2_test_results_lmp_bands_lags19.csv`, `task3_1_semisynthetic_test_results_lmp_bands_lags19.csv` |
+| The decoder refit on k = 2, 5, 10, 20 labeled PARRM-cleaned trials, for every calibration draw | `task3_2_traditional_test_draws_lmp_bands_lags19.csv` |
+
+- **The decoder is loaded, not refit.** Its weights are in `task3_results/task3_1_ridge_decoder_lmp_bands_lags19.npz`. Fitting it needs the 13 training sessions and the repository has one. On the full dataset, `python task3/task3_repo_data.py --save-decoder` fits it again; that fit reproduces every saved score exactly.
+- **The penalties are loaded, not chosen.** λ and the refit penalty mu were chosen on validation sessions that are not in the repository.
+- **Cannot:** reproduce the paper's averages, which use 14 test sessions, or run the other scripts in the table above, which need the full dataset.
+
+The check looks for the recordings in the same order as Task 5: `TASK3_DATA_ROOT` if it is set, then `data/exports/` (a local copy of the full dataset), then the six committed sessions. With the full dataset, the same command checks all 14 test sessions.
 
 ## Setup and inputs
 

@@ -137,9 +137,12 @@ def check():
 
     seeds = table[table.seed != U.ENSEMBLE_SEED]
     means = seeds.groupby(["session", "input", "k", "model"], sort=False).r2_ave.mean().unstack("model")
-    print(f"\nVelocity R² on the query trials, averaged over the 5 seeds. These are {len(sessions)} of the 14 test "
-          f"sessions,\nso the numbers differ from the averages in the paper.\n")
-    print(means.round(3).to_string(na_rep=""))
+    print("\nVelocity R² on the query trials, averaged over the 5 seeds.")
+    total = len(U.sessions_in_split("test", U.STIMULATION_ON))
+    if len(sessions) < total:
+        print(f"These are {len(sessions)} of the {total} test sessions, so the numbers differ from the averages "
+              f"in the paper.")
+    print("\n" + means.round(3).to_string(na_rep=""))
 
     wrong_bins = table[table.n_bins != table.n_bins_saved]
     largest = table.largest_difference.max()
